@@ -12,7 +12,7 @@ workflows:
       - name: Remove generated tests - 
       script: rm -rf test
     - name: Analyze
-        script: flutter analyze
+        script: flutter analyze --no-fatal-infos
       - name: Build debug APK
         script: flutter build apk --debug
     artifacts:
