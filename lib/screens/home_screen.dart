@@ -37,7 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _Stat('تم الحل', accessible.where((t)=>t.status==TicketStatus.resolved).length, Colors.green, ()=>setState(()=>filter=TicketStatus.resolved)),
           _Stat('الإجمالي', accessible.length, Colors.teal, ()=>setState(()=>filter=null)),
         ]), const SizedBox(height:16),
-        TextField(onChanged:(v)=>setState(()=>query=v), decoration: const InputDecoration(hintText:l.t('searchTickets'), prefixIcon:Icon(Icons.search))), const SizedBox(height:14),
+        TextField(onChanged:(v)=>setState(()=>query=v), decoration: InputDecoration(hintText:l.t('searchTickets'), prefixIcon:Icon(Icons.search))), const SizedBox(height:14),
         Row(children:[Text(filter==null?'التذاكر':'${statusArabic(filter!)}', style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.bold)), const Spacer(), if(filter!=null) TextButton(onPressed:()=>setState(()=>filter=null), child:Text(l.t('cancelFilter')))]),
         if(tickets.isEmpty) Padding(padding:const EdgeInsets.all(36), child:Column(children:[const Icon(Icons.inbox_outlined,size:56),const SizedBox(height:8),Text(l.t('noTickets'))]))
         else ...tickets.map((t)=>TicketCard(ticket:t,onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>TicketDetailsScreen(ticket:t,store:widget.store,auth:widget.auth))))), const SizedBox(height:80),
