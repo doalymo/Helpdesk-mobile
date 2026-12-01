@@ -9,7 +9,7 @@ workflows:
         script: flutter create --platforms=android --org com.adel.helpdesk .
       - name: Get dependencies
         script: flutter pub get
-      - name: Remove generated tests - 
+      - name: Remove generated tests
       script: rm -rf test
     - name: Analyze
         script: flutter analyze --no-fatal-infos
