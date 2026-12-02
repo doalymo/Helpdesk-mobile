@@ -43,12 +43,39 @@ Future<void> assignTechnician(Ticket ticket, String technician) async {
   await _save();
   notifyListeners();
 }
-  Future<void> addNote(Ticket ticket, String note) async {
-    ticket.notes = [...ticket.notes, note];
-    ticket.updatedAt = DateTime.now();
-    await _save();
-    notifyListeners();
+ Future<void> addNote(
+  Ticket ticket,
+  String note, {
+  String userName = '',
+  String userRole = '',
+}) async {
+  final now = DateTime.now();
+
+  final date =
+      '${now.day.toString().padLeft(2, '0')}/'
+      '${now.month.toString().padLeft(2, '0')}/'
+      '${now.year}';
+
+  final time =
+      '${now.hour.toString().padLeft(2, '0')}:'
+      '${now.minute.toString().padLeft(2, '0')}';
+
+  String savedNote = note;
+
+  if (userName.isNotEmpty) {
+    savedNote =
+        '👤 $userName\n'
+        '${userRole.isNotEmpty ? '$userRole\n' : ''}'
+        '$note\n'
+        '🕒 $date - $time';
   }
+
+  ticket.notes = [...ticket.notes, savedNote];
+  ticket.updatedAt = now;
+
+  await _save();
+  notifyListeners();
+}
 
   Future<void> delete(Ticket ticket) async {
     _tickets.removeWhere((item) => item.id == ticket.id);
