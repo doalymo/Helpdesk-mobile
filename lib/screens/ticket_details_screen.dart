@@ -33,16 +33,26 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
   }
 
   Future<void> _addNote() async {
-    final value = _note.text.trim();
-    if (value.isEmpty) return;
+  final value = _note.text.trim();
 
-    await widget.store.addNote(ticket, value);
-    _note.clear();
+  if (value.isEmpty) return;
 
-    if (mounted) {
-      setState(() {});
-    }
+  final user = widget.auth.currentUser;
+
+  await widget.store.addNote(
+    ticket,
+    value,
+    userName: user?.name ?? '',
+    userRole: user != null ? roleArabic(user.role) : '',
+  );
+
+  _note.clear();
+
+  if (mounted) {
+    setState(() {});
   }
+}
+    }
 
   Widget _row(IconData icon, String label, String value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 7),
