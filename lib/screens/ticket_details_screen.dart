@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../models/ticket.dart';
 import '../models/app_user.dart';
-import '../services/ticket_store.dart';
+import '../models/ticket.dart';
 import '../services/auth_store.dart';
+import '../services/ticket_store.dart';
 
 class TicketDetailsScreen extends StatefulWidget {
   const TicketDetailsScreen({
@@ -18,11 +18,12 @@ class TicketDetailsScreen extends StatefulWidget {
   final AuthStore auth;
 
   @override
-  State<TicketDetailsScreen> createState() => _TicketDetailsScreenState();
+  State<TicketDetailsScreen> createState() =>
+      _TicketDetailsScreenState();
 }
 
 class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
-  final _note = TextEditingController();
+  final TextEditingController _note = TextEditingController();
 
   Ticket get ticket => widget.ticket;
 
@@ -33,60 +34,85 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
   }
 
   Future<void> _addNote() async {
-  final value = _note.text.trim();
+    final value = _note.text.trim();
 
-  if (value.isEmpty) return;
-
-  final user = widget.auth.currentUser;
-
-  await widget.store.addNote(
-    ticket,
-    value,
-    userName: user?.name ?? '',
-    userRole: user != null ? roleArabic(user.role) : '',
-  );
-
-  _note.clear();
-
-  if (mounted) {
-    setState(() {});
-  }
-}
+    if (value.isEmpty) {
+      return;
     }
 
-  Widget _row(IconData icon, String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 20),
-            const SizedBox(width: 9),
-            SizedBox(
-              width: 88,
-              child: Text(
-                label,
-                style: const TextStyle(fontWeight: FontWeight.bold),
+    final user = widget.auth.currentUser;
+
+    await widget.store.addNote(
+      ticket,
+      value,
+      userName: user?.name ?? '',
+      userRole: user != null ? roleArabic(user.role) : '',
+    );
+
+    _note.clear();
+
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _assignTechnician(String technician) async {
+    await widget.store.assignTechnician(
+      ticket,
+      technician,
+    );
+
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Widget _row(
+    IconData icon,
+    String label,
+    String value,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20),
+          const SizedBox(width: 9),
+          SizedBox(
+            width: 88,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
               ),
             ),
-            Expanded(child: Text(value)),
-          ],
-        ),
-      );
+          ),
+          Expanded(
+            child: Text(value),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final currentUser = widget.auth.currentUser;
 
     final assignableUsers = widget.auth.users.where((user) {
-      if (!user.isActive) return false;
+      if (!user.isActive) {
+        return false;
+      }
 
       return user.role == UserRole.technician ||
           user.role == UserRole.engineer ||
           user.role == UserRole.admin;
     }).toList();
 
-    final technicianNames =
-        assignableUsers.map((user) => user.name).toSet();
+    final technicianNames = assignableUsers
+        .map((user) => user.name)
+        .toSet();
 
     String? selectedTechnician;
 
@@ -107,7 +133,9 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
             style: Theme.of(context)
                 .textTheme
                 .headlineSmall
-                ?.copyWith(fontWeight: FontWeight.bold),
+                ?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
           ),
 
           const SizedBox(height: 16),
@@ -156,12 +184,18 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
 
           const SizedBox(height: 16),
 
-          if (currentUser != null && currentUser.canHandleTickets) ...[
+          if (currentUser != null &&
+              currentUser.canHandleTickets) ...[
             DropdownButtonFormField<String>(
-              value: selectedTechnician,
+              key: ValueKey(
+                'technician-${ticket.id}-${ticket.technician}',
+              ),
+              initialValue: selectedTechnician,
               decoration: const InputDecoration(
                 labelText: 'تعيين الفني',
-                prefixIcon: Icon(Icons.engineering_outlined),
+                prefixIcon: Icon(
+                  Icons.engineering_outlined,
+                ),
                 border: OutlineInputBorder(),
               ),
               hint: const Text('غير معيّن'),
@@ -173,17 +207,12 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
                   ),
                 );
               }).toList(),
-              onChanged: (value) async {
-                if (value == null) return;
-
-                await widget.store.assignTechnician(
-                  ticket,
-                  value,
-                );
-
-                if (mounted) {
-                  setState(() {});
+              onChanged: (value) {
+                if (value == null) {
+                  return;
                 }
+
+                _assignTechnician(value);
               },
             ),
 
@@ -195,7 +224,9 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
+                ?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
           ),
 
           const SizedBox(height: 8),
@@ -204,21 +235,28 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
 
           const SizedBox(height: 20),
 
-          if (currentUser != null && currentUser.canHandleTickets)
+          if (currentUser != null &&
+              currentUser.canHandleTickets)
             DropdownButtonFormField<TicketStatus>(
-              value: ticket.status,
+              key: ValueKey(
+                'status-${ticket.id}-${ticket.status.name}',
+              ),
+              initialValue: ticket.status,
               decoration: const InputDecoration(
                 labelText: 'تحديث الحالة',
                 prefixIcon: Icon(Icons.sync),
+                border: OutlineInputBorder(),
               ),
-              items: TicketStatus.values.map((value) {
+              items: TicketStatus.values.map((status) {
                 return DropdownMenuItem<TicketStatus>(
-                  value: value,
-                  child: Text(statusArabic(value)),
+                  value: status,
+                  child: Text(statusArabic(status)),
                 );
               }).toList(),
               onChanged: (value) async {
-                if (value == null) return;
+                if (value == null) {
+                  return;
+                }
 
                 await widget.store.updateStatus(
                   ticket,
@@ -234,13 +272,16 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
           const SizedBox(height: 20),
 
           Text(
-            currentUser != null && currentUser.canHandleTickets
+            currentUser != null &&
+                    currentUser.canHandleTickets
                 ? 'ملاحظات الفني'
                 : 'تحديثات التذكرة',
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
+                ?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
           ),
 
           const SizedBox(height: 8),
@@ -262,14 +303,86 @@ class _TicketDetailsScreenState extends State<TicketDetailsScreen> {
 
           const SizedBox(height: 8),
 
-          if (currentUser != null && currentUser.canHandleTickets)
+          if (currentUser != null &&
+              currentUser.canHandleTickets)
             Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
                   child: TextField(
                     controller: _note,
+                    minLines: 1,
+                    maxLines: 4,
                     decoration: const InputDecoration(
                       hintText: 'أضف ملاحظة...',
+                      border: OutlineInputBorder(),
                     ),
                   ),
-          
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  onPressed: _addNote,
+                  icon: const Icon(
+                    Icons.add_comment_outlined,
+                  ),
+                ),
+              ],
+            ),
+
+          const SizedBox(height: 24),
+
+          if (currentUser != null &&
+              currentUser.canDeleteTickets)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.red,
+              ),
+              onPressed: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (dialogContext) {
+                    return AlertDialog(
+                      title: const Text('حذف التذكرة؟'),
+                      content: const Text(
+                        'لا يمكن التراجع عن هذا الإجراء.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () {
+                            Navigator.pop(
+                              dialogContext,
+                              false,
+                            );
+                          },
+                          child: const Text('إلغاء'),
+                        ),
+                        FilledButton(
+                          onPressed: () {
+                            Navigator.pop(
+                              dialogContext,
+                              true,
+                            );
+                          },
+                          child: const Text('حذف'),
+                        ),
+                      ],
+                    );
+                  },
+                );
+
+                if (ok == true) {
+                  await widget.store.delete(ticket);
+
+                  if (mounted) {
+                    Navigator.pop(context);
+                  }
+                }
+              },
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('حذف التذكرة'),
+            ),
+        ],
+      ),
+    );
+  }
+}
