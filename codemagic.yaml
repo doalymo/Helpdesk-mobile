@@ -3,10 +3,10 @@ workflows:
     name: Helpdesk Web Release
     max_build_duration: 60
 
-   environment:
-  flutter: stable
-  groups:
-    - firebase
+    environment:
+      flutter: stable
+      groups:
+        - firebase
 
     scripts:
       - name: Create Web platform
@@ -23,6 +23,19 @@ workflows:
 
       - name: Build Web
         script: flutter build web --release
+
+      - name: Install Firebase CLI
+        script: npm install -g firebase-tools
+
+      - name: Deploy to Firebase Hosting
+        script: |
+          set -eu
+          umask 077
+          CREDENTIALS_FILE="$(mktemp)"
+          trap 'rm -f "$CREDENTIALS_FILE"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CREDENTIALS_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$CREDENTIALS_FILE"
+          firebase deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
 
     artifacts:
       - build/web/**
