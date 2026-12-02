@@ -37,7 +37,12 @@ class TicketStore extends ChangeNotifier {
     await _save();
     notifyListeners();
   }
-
+Future<void> assignTechnician(Ticket ticket, String technician) async {
+  ticket.technician = technician;
+  ticket.updatedAt = DateTime.now();
+  await _save();
+  notifyListeners();
+}
   Future<void> addNote(Ticket ticket, String note) async {
     ticket.notes = [...ticket.notes, note];
     ticket.updatedAt = DateTime.now();
