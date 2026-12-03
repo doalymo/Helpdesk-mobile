@@ -1,195 +1,198 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-
 import '../models/app_user.dart';
 
 class AuthStore extends ChangeNotifier {
+final FirebaseAuth _auth=FirebaseAuth.instance;
+final FirebaseFirestore _db=FirebaseFirestore.instance;
 
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+final List<AppUser> _users=[];
 
-  final FirebaseFirestore _db =
-      FirebaseFirestore.instance;
+AppUser? currentUser;
 
-  final List<AppUser> _users = [];
+StreamSubscription<QuerySnapshot<Map<String,dynamic>>>? _usersSubscription;
+StreamSubscription<DocumentSnapshot<Map<String,dynamic>>>? _profileSubscription;
 
-  AppUser? currentUser;
+int _generation=0;
+String? usersError;
 
-  List<AppUser> get users =>
-      List.unmodifiable(_users);
+List<AppUser> get users=>List.unmodifiable(_users);
 
-  // Load existing Firebase session
-  Future<void> load() async {
-    currentUser = null;
-    _users.clear();
+Future<void> load() async {
+final firebaseUser=_auth.currentUser;
 
-    final firebaseUser = _auth.currentUser;
-
-    if (firebaseUser != null) {
-      try {
-        await _loadUser(firebaseUser.uid);
-      } catch (e) {
-        debugPrint('Session loading error: $e');
-
-        currentUser = null;
-        _users.clear();
-
-        await _auth.signOut();
-      }
-    }
-
-    notifyListeners();
-  }
-
-  // Load user profile from Firestore
-  Future<void> _loadUser(String uid) async {
-
-    debugPrint('Loading user profile');
-
-    final document = await _db
-        .collection('users')
-        .doc(uid)
-        .get();
-
-    if (!document.exists) {
-      throw Exception(
-        'User document not found in Firestore',
-      );
-    }
-
-    final data = document.data();
-
-    if (data == null) {
-      throw Exception(
-        'User document is empty',
-      );
-    }
-
-    final user = AppUser.fromFirestore(
-      uid,
-      data,
-    );
-
-    if (!user.isActive) {
-      throw Exception(
-        'User account is inactive',
-      );
-    }
-
-    currentUser = user;
-
-    _users.clear();
-    _users.add(user);
-
-    notifyListeners();
-  }
-
-  // Login with Firebase Authentication
-  Future<String?> login(
-    String email,
-    String password,
-  ) async {
-
-    try {
-
-      final credential =
-          await _auth.signInWithEmailAndPassword(
-        email: email.trim(),
-        password: password,
-      );
-
-      final firebaseUser = credential.user;
-
-      if (firebaseUser == null) {
-        return 'فشل تسجيل الدخول';
-      }
-
-      await _loadUser(firebaseUser.uid);
-
-      return null;
-
-    } on FirebaseAuthException catch (e) {
-
-      debugPrint(
-        'Authentication error: ${e.code}',
-      );
-
-      if (e.code == 'invalid-credential' ||
-          e.code == 'wrong-password' ||
-          e.code == 'user-not-found') {
-
-        return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
-      }
-
-      if (e.code == 'too-many-requests') {
-        return 'محاولات كثيرة، حاول لاحقًا';
-      }
-
-      if (e.code == 'network-request-failed') {
-        return 'تحقق من اتصال الإنترنت';
-      }
-
-      return 'Authentication Error: ${e.code}';
-
-    } on FirebaseException catch (e) {
-
-      debugPrint(
-        'Firestore error: ${e.code} - ${e.message}',
-      );
-
-      currentUser = null;
-      _users.clear();
-
-      await _auth.signOut();
-
-      notifyListeners();
-
-      return 'Firestore Error: ${e.code}';
-
-    } catch (e) {
-
-      debugPrint('Login error: $e');
-
-      currentUser = null;
-      _users.clear();
-
-      await _auth.signOut();
-
-      notifyListeners();
-
-      return 'Login Error: $e';
-    }
-  }
-
-  // Logout
-  Future<void> logout() async {
-
-    await _auth.signOut();
-
-    currentUser = null;
-    _users.clear();
-
-    notifyListeners();
-  }
-
-  // User management
-  // Temporarily disabled until secure
-  // Firebase administration is implemented.
-
-  Future<String?> addUser(AppUser user) async {
-
-    return 'إضافة المستخدمين غير متاحة مؤقتًا';
-  }
-
-  Future<String?> updateUser(AppUser user) async {
-
-    return 'تعديل المستخدمين غير متاح مؤقتًا';
-  }
-
-  Future<void> deleteUser(AppUser user) async {
-
-    debugPrint(
-      'User deletion temporarily disabled',
-    );
-  }
+if(firebaseUser==null){
+await _clearSession();
+return;
 }
+
+try{
+await _loadUser(firebaseUser.uid);
+}catch(e){
+debugPrint('Session error: $e');
+await _auth.signOut();
+await _clearSession();
+}
+}
+
+Future<void> _loadUser(String uid) async {
+final document=await _db.collection('users').doc(uid).get();
+
+if(!document.exists||document.data()==null){
+throw Exception('User document not found in Firestore');
+}
+
+final user=AppUser.fromFirestore(
+uid,
+document.data()!,
+);
+
+if(!user.isActive){
+throw Exception('User account is inactive');
+}
+
+currentUser=user;
+usersError=null;
+notifyListeners();
+
+await _startUserSync(uid);
+}
+
+Future<void> _startUserSync(String uid) async {
+final generation=++_generation;
+
+await _usersSubscription?.cancel();
+await _profileSubscription?.cancel();
+
+_usersSubscription=null;
+_profileSubscription=null;
+
+_users.clear();
+
+if(currentUser!=null){
+_users.add(currentUser!);
+}
+
+notifyListeners();
+
+final role=currentUser?.role;
+
+if(role==UserRole.admin||role==UserRole.engineer){
+
+_usersSubscription=_db.collection('users').snapshots().listen(
+(snapshot){
+if(generation!=_generation)return;
+
+final loaded=<AppUser>[];
+
+for(final doc in snapshot.docs){
+try{
+loaded.add(
+AppUser.fromFirestore(doc.id,doc.data()),
+);
+}catch(e){
+debugPrint('User parsing error: $e');
+}
+}
+
+loaded.sort(
+(a,b)=>a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+);
+
+_users
+..clear()
+..addAll(loaded);
+
+final matches=loaded.where((u)=>u.id==uid).toList();
+
+if(matches.isNotEmpty){
+currentUser=matches.first;
+}
+
+usersError=null;
+notifyListeners();
+},
+onError:(Object error){
+if(generation!=_generation)return;
+usersError='تعذر مزامنة المستخدمين: $error';
+debugPrint(usersError);
+notifyListeners();
+},
+);
+
+}else{
+
+_profileSubscription=_db.collection('users').doc(uid).snapshots().listen(
+(snapshot){
+if(generation!=_generation)return;
+
+if(!snapshot.exists||snapshot.data()==null){
+usersError='تعذر العثور على ملف المستخدم';
+notifyListeners();
+return;
+}
+
+final user=AppUser.fromFirestore(
+uid,
+snapshot.data()!,
+);
+
+currentUser=user;
+
+_users
+..clear()
+..add(user);
+
+usersError=null;
+notifyListeners();
+},
+onError:(Object error){
+if(generation!=_generation)return;
+usersError='تعذر تحديث بيانات المستخدم: $error';
+debugPrint(usersError);
+notifyListeners();
+},
+);
+}
+}
+
+Future<String?> login(String email,String password) async {
+try{
+final credential=await _auth.signInWithEmailAndPassword(
+email:email.trim(),
+password:password,
+);
+
+final firebaseUser=credential.user;
+
+if(firebaseUser==null){
+return 'فشل تسجيل الدخول';
+}
+
+await _loadUser(firebaseUser.uid);
+
+return null;
+
+}on FirebaseAuthException catch(e){
+
+if(e.code=='invalid-credential'||
+e.code=='wrong-password'||
+e.code=='user-not-found'){
+return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+}
+
+if(e.code=='too-many-requests'){
+return 'محاولات كثيرة، حاول لاحقًا';
+}
+
+if(e.code=='network-request-failed'){
+return 'تحقق من اتصال الإنترنت';
+}
+
+return 'Authentication Error: ${e.code}';
+
+}on FirebaseException catch(e){
+
+await _auth.signOut();
