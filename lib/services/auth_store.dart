@@ -11,12 +11,12 @@ final FirebaseFirestore _db=FirebaseFirestore.instance;
 final List<AppUser> _users=[];
 
 AppUser? currentUser;
+String? usersError;
 
 StreamSubscription<QuerySnapshot<Map<String,dynamic>>>? _usersSubscription;
 StreamSubscription<DocumentSnapshot<Map<String,dynamic>>>? _profileSubscription;
 
 int _generation=0;
-String? usersError;
 
 List<AppUser> get users=>List.unmodifiable(_users);
 
@@ -31,7 +31,7 @@ return;
 try{
 await _loadUser(firebaseUser.uid);
 }catch(e){
-debugPrint('Session error: $e');
+debugPrint('Session loading error: $e');
 await _auth.signOut();
 await _clearSession();
 }
@@ -41,7 +41,7 @@ Future<void> _loadUser(String uid) async {
 final document=await _db.collection('users').doc(uid).get();
 
 if(!document.exists||document.data()==null){
-throw Exception('User document not found in Firestore');
+throw StateError('User document not found in Firestore');
 }
 
 final user=AppUser.fromFirestore(
@@ -50,7 +50,7 @@ document.data()!,
 );
 
 if(!user.isActive){
-throw Exception('User account is inactive');
+throw StateError('User account is inactive');
 }
 
 currentUser=user;
@@ -66,14 +66,14 @@ final generation=++_generation;
 await _usersSubscription?.cancel();
 await _profileSubscription?.cancel();
 
+if(generation!=_generation)return;
+
 _usersSubscription=null;
 _profileSubscription=null;
 
-_users.clear();
-
-if(currentUser!=null){
-_users.add(currentUser!);
-}
+_users
+..clear()
+..add(currentUser!);
 
 notifyListeners();
 
@@ -98,24 +98,41 @@ debugPrint('User parsing error: $e');
 }
 
 loaded.sort(
-(a,b)=>a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+(a,b)=>a.name.toLowerCase().compareTo(
+b.name.toLowerCase(),
+),
 );
+
+final matches=loaded.where((u)=>u.id==uid).toList();
+
+if(matches.isEmpty||!matches.first.isActive){
+usersError='الحساب غير نشط أو غير موجود';
+currentUser=null;
+_users.clear();
+notifyListeners();
+unawaited(logout());
+return;
+}
+
+final updatedUser=matches.first;
+final oldRole=currentUser?.role;
+
+currentUser=updatedUser;
 
 _users
 ..clear()
 ..addAll(loaded);
 
-final matches=loaded.where((u)=>u.id==uid).toList();
-
-if(matches.isNotEmpty){
-currentUser=matches.first;
-}
-
 usersError=null;
 notifyListeners();
+
+if(oldRole!=updatedUser.role){
+unawaited(_startUserSync(uid));
+}
 },
 onError:(Object error){
 if(generation!=_generation)return;
+
 usersError='تعذر مزامنة المستخدمين: $error';
 debugPrint(usersError);
 notifyListeners();
@@ -129,8 +146,11 @@ _profileSubscription=_db.collection('users').doc(uid).snapshots().listen(
 if(generation!=_generation)return;
 
 if(!snapshot.exists||snapshot.data()==null){
-usersError='تعذر العثور على ملف المستخدم';
+usersError='ملف المستخدم غير موجود';
+currentUser=null;
+_users.clear();
 notifyListeners();
+unawaited(logout());
 return;
 }
 
@@ -138,6 +158,17 @@ final user=AppUser.fromFirestore(
 uid,
 snapshot.data()!,
 );
+
+if(!user.isActive){
+usersError='الحساب غير نشط';
+currentUser=null;
+_users.clear();
+notifyListeners();
+unawaited(logout());
+return;
+}
+
+final oldRole=currentUser?.role;
 
 currentUser=user;
 
@@ -147,9 +178,14 @@ _users
 
 usersError=null;
 notifyListeners();
+
+if(oldRole!=user.role){
+unawaited(_startUserSync(uid));
+}
 },
 onError:(Object error){
 if(generation!=_generation)return;
+
 usersError='تعذر تحديث بيانات المستخدم: $error';
 debugPrint(usersError);
 notifyListeners();
@@ -158,7 +194,10 @@ notifyListeners();
 }
 }
 
-Future<String?> login(String email,String password) async {
+Future<String?> login(
+String email,
+String password,
+) async {
 try{
 final credential=await _auth.signInWithEmailAndPassword(
 email:email.trim(),
@@ -195,4 +234,62 @@ return 'Authentication Error: ${e.code}';
 
 }on FirebaseException catch(e){
 
+debugPrint('Firestore error: ${e.code}');
+
 await _auth.signOut();
+await _clearSession();
+
+return 'Firestore Error: ${e.code}';
+
+}catch(e){
+
+debugPrint('Login error: $e');
+
+await _auth.signOut();
+await _clearSession();
+
+return 'تعذر تسجيل الدخول أو تحميل بيانات المستخدم';
+}
+}
+
+Future<void> logout() async {
+await _auth.signOut();
+await _clearSession();
+}
+
+Future<void> _clearSession() async {
+_generation++;
+
+await _usersSubscription?.cancel();
+await _profileSubscription?.cancel();
+
+_usersSubscription=null;
+_profileSubscription=null;
+
+currentUser=null;
+_users.clear();
+usersError=null;
+
+notifyListeners();
+}
+
+Future<String?> addUser(AppUser user) async {
+return 'إضافة المستخدمين تتم حاليًا من Firebase Console';
+}
+
+Future<String?> updateUser(AppUser user) async {
+return 'تعديل المستخدمين يتم حاليًا من Firebase Console';
+}
+
+Future<void> deleteUser(AppUser user) async {
+debugPrint('User deletion is disabled');
+}
+
+@override
+void dispose(){
+_generation++;
+_usersSubscription?.cancel();
+_profileSubscription?.cancel();
+super.dispose();
+}
+}
