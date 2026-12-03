@@ -5,15 +5,23 @@ workflows:
     environment:
       flutter: stable
     scripts:
+      - name: Flutter version
+        script: flutter --version
+
       - name: Create Android platform
         script: flutter create --platforms=android --org com.adel.helpdesk .
+
       - name: Get dependencies
         script: flutter pub get
+
       - name: Remove generated tests
         script: rm -rf test
-      - name: Analyze
+
+      - name: Analyze Flutter code
         script: flutter analyze --no-fatal-infos
-      - name: Build debug APK
+
+      - name: Build Android Debug APK
         script: flutter build apk --debug
+
     artifacts:
       - build/app/outputs/flutter-apk/app-debug.apk
