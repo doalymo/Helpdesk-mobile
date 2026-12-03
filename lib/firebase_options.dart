@@ -29,7 +29,7 @@ class DefaultFirebaseOptions {
   );
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyAnozjPOZK3UZs2St0XZJscmfCpGZm4Pcw',
+    apiKey: 'AIzaSyBZKv-k2btNJA2aEfOMD7_gC8Q2U80RgD4',
     appId: '1:758836174036:android:af4e8b94e12c1c96f7af41',
     messagingSenderId: '758836174036',
     projectId: 'helpdesk-mobile-9c14b',
