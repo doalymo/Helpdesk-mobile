@@ -1,13 +1,193 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/asset.dart';
+
 class AssetStore extends ChangeNotifier {
-  static const key='helpdesk_assets_v3'; final List<Asset> _items=[]; List<Asset> get assets=>List.unmodifiable(_items);
-  Future<void> load() async { final p=await SharedPreferences.getInstance(); final r=p.getStringList(key)??[]; _items..clear()..addAll(r.map(Asset.fromJson)); if(_items.isEmpty){_items.addAll([Asset(id:'AST-1001',serialNumber:'DL-784512',type:'Laptop',brandModel:'Dell Latitude',department:'IT',location:'HQ',status:AssetStatus.available,history:['تمت إضافة الأصل إلى المخزون']),Asset(id:'AST-1002',serialNumber:'HP-998821',type:'Desktop',brandModel:'HP EliteDesk',department:'Finance',location:'HQ',status:AssetStatus.assigned,assignedUserId:'USR-001',assignedUserName:'مستخدم تجريبي',history:['تم تسليم الأصل إلى مستخدم تجريبي'])]); await save();} notifyListeners(); }
-  Future<void> save() async { final p=await SharedPreferences.getInstance(); await p.setStringList(key,_items.map((e)=>e.toJson()).toList()); }
-  Future<String?> add(Asset a) async { if(_items.any((e)=>e.id.toLowerCase()==a.id.toLowerCase())) return 'رقم الأصل مستخدم بالفعل'; if(a.serialNumber.isNotEmpty&&_items.any((e)=>e.serialNumber.toLowerCase()==a.serialNumber.toLowerCase())) return 'الرقم التسلسلي مستخدم بالفعل'; _items.add(a); await save(); notifyListeners(); return null; }
-  Future<void> update(Asset a,String history) async { a.history=[...a.history,history]; await save(); notifyListeners(); }
-  Future<void> delete(Asset a) async {_items.remove(a);await save();notifyListeners();}
+static const key='helpdesk_assets_v3';
+
+final FirebaseFirestore _db=FirebaseFirestore.instance;
+final FirebaseAuth _auth=FirebaseAuth.instance;
+
+final List<Asset> _items=[];
+final List<Asset> _localBackup=[];
+
+StreamSubscription<QuerySnapshot<Map<String,dynamic>>>? _subscription;
+
+bool isLoaded=false;
+bool isSyncing=false;
+String? syncError;
+
+int _generation=0;
+
+List<Asset> get assets=>List.unmodifiable(_items);
+List<Asset> get localBackup=>List.unmodifiable(_localBackup);
+
+Future<void> load() async {
+final prefs=await SharedPreferences.getInstance();
+final raw=prefs.getStringList(key)??[];
+
+_localBackup.clear();
+
+for(final item in raw){
+try{
+_localBackup.add(Asset.fromJson(item));
+}catch(e){
+debugPrint('Local asset error: $e');
+}
 }
 
+_items
+..clear()
+..addAll(_localBackup);
 
+isLoaded=true;
+notifyListeners();
+}
+
+Future<void> startSync() async {
+if(_auth.currentUser==null){
+syncError='يجب تسجيل الدخول أولاً';
+notifyListeners();
+return;
+}
+
+final generation=++_generation;
+
+await _subscription?.cancel();
+_subscription=null;
+
+if(generation!=_generation)return;
+
+isSyncing=true;
+syncError=null;
+notifyListeners();
+
+_subscription=_db.collection('assets').snapshots().listen(
+(snapshot){
+if(generation!=_generation)return;
+
+final remoteAssets=<Asset>[];
+
+for(final doc in snapshot.docs){
+try{
+final data=doc.data();
+data['id']=doc.id;
+remoteAssets.add(Asset.fromMap(data));
+}catch(e){
+debugPrint('Asset parsing error: $e');
+}
+}
+
+remoteAssets.sort(
+(a,b)=>a.id.compareTo(b.id),
+);
+
+_items
+..clear()
+..addAll(remoteAssets);
+
+isSyncing=false;
+syncError=null;
+notifyListeners();
+},
+onError:(Object error){
+if(generation!=_generation)return;
+
+isSyncing=false;
+syncError='فشلت مزامنة الأصول: $error';
+debugPrint(syncError);
+notifyListeners();
+},
+);
+}
+
+Future<void> stopSync() async {
+_generation++;
+await _subscription?.cancel();
+_subscription=null;
+isSyncing=false;
+syncError=null;
+_items.clear();
+notifyListeners();
+}
+
+Future<String?> add(Asset asset) async {
+if(_auth.currentUser==null){
+return 'يجب تسجيل الدخول أولاً';
+}
+
+if(_items.any(
+(a)=>a.id.toLowerCase()==asset.id.toLowerCase()
+)){
+return 'رقم الأصل مستخدم بالفعل';
+}
+
+if(asset.serialNumber.isNotEmpty&&
+_items.any(
+(a)=>a.serialNumber.toLowerCase()==asset.serialNumber.toLowerCase()
+)){
+return 'الرقم التسلسلي مستخدم بالفعل';
+}
+
+try{
+final ref=_db.collection('assets').doc(asset.id);
+
+await _db.runTransaction((transaction)async{
+final snapshot=await transaction.get(ref);
+
+if(snapshot.exists){
+throw StateError('رقم الأصل مستخدم بالفعل');
+}
+
+transaction.set(ref,asset.toMap());
+});
+
+return null;
+}catch(e){
+debugPrint('Add asset error: $e');
+return 'تعذر إضافة الأصل: $e';
+}
+}
+
+Future<void> update(Asset asset,String history) async {
+if(_auth.currentUser==null){
+throw StateError('يجب تسجيل الدخول أولاً');
+}
+
+final data=asset.toMap();
+data.remove('history');
+
+await _db.collection('assets')
+.doc(asset.id)
+.update({
+...data,
+'history':FieldValue.arrayUnion([history]),
+});
+}
+
+Future<void> delete(Asset asset) async {
+if(_auth.currentUser==null){
+throw StateError('يجب تسجيل الدخول أولاً');
+}
+
+await _db.collection('assets')
+.doc(asset.id)
+.delete();
+}
+
+Future<void> save() async {
+throw UnsupportedError(
+'الحفظ المحلي معطل بعد الانتقال إلى Firebase',
+);
+}
+
+@override
+void dispose(){
+_generation++;
+_subscription?.cancel();
+super.dispose();
+}
+}
