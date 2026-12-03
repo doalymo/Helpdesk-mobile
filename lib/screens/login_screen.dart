@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../services/auth_store.dart';
 import '../services/locale_store.dart';
 
@@ -21,6 +22,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final password = TextEditingController();
 
   bool hidden = true;
+  bool loading = false;
+
   String? error;
 
   @override
@@ -30,11 +33,11 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void submit() {
-    final emailValue = email.text.trim();
-    final passwordValue = password.text;
+  Future<void> submit() async {
+    if (loading) return;
 
-    if (emailValue.isEmpty || passwordValue.isEmpty) {
+    if (email.text.trim().isEmpty ||
+        password.text.isEmpty) {
       setState(() {
         error = widget.locale.isArabic
             ? 'يرجى إدخال البريد الإلكتروني وكلمة المرور'
@@ -44,10 +47,20 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     setState(() {
-      error = widget.auth.login(
-        emailValue,
-        passwordValue,
-      );
+      loading = true;
+      error = null;
+    });
+
+    final result = await widget.auth.login(
+      email.text.trim(),
+      password.text,
+    );
+
+    if (!mounted) return;
+
+    setState(() {
+      loading = false;
+      error = result;
     });
   }
 
@@ -61,7 +74,9 @@ class _LoginScreenState extends State<LoginScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 430),
+              constraints: const BoxConstraints(
+                maxWidth: 430,
+              ),
               child: Card(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
@@ -71,7 +86,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       Icon(
                         Icons.support_agent,
                         size: 72,
-                        color: Theme.of(context).colorScheme.primary,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .primary,
                       ),
 
                       const SizedBox(height: 12),
@@ -81,7 +98,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         style: Theme.of(context)
                             .textTheme
                             .headlineSmall
-                            ?.copyWith(fontWeight: FontWeight.bold),
+                            ?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
                       ),
 
                       Text(l.t('login')),
@@ -99,9 +118,13 @@ class _LoginScreenState extends State<LoginScreen> {
                             label: Text(l.t('english')),
                           ),
                         ],
-                        selected: {widget.locale.languageCode},
+                        selected: {
+                          widget.locale.languageCode
+                        },
                         onSelectionChanged: (value) {
-                          widget.locale.setLanguage(value.first);
+                          widget.locale.setLanguage(
+                            value.first,
+                          );
                         },
                       ),
 
@@ -109,11 +132,17 @@ class _LoginScreenState extends State<LoginScreen> {
 
                       TextField(
                         controller: email,
-                        keyboardType: TextInputType.emailAddress,
-                        autofillHints: const [AutofillHints.email],
+                        enabled: !loading,
+                        keyboardType:
+                            TextInputType.emailAddress,
+                        autofillHints: const [
+                          AutofillHints.email
+                        ],
                         decoration: InputDecoration(
                           labelText: l.t('email'),
-                          prefixIcon: const Icon(Icons.email_outlined),
+                          prefixIcon: const Icon(
+                            Icons.email_outlined,
+                          ),
                         ),
                       ),
 
@@ -121,11 +150,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
                       TextField(
                         controller: password,
+                        enabled: !loading,
                         obscureText: hidden,
                         onSubmitted: (_) => submit(),
                         decoration: InputDecoration(
                           labelText: l.t('password'),
-                          prefixIcon: const Icon(Icons.lock_outline),
+                          prefixIcon: const Icon(
+                            Icons.lock_outline,
+                          ),
                           suffixIcon: IconButton(
                             onPressed: () {
                               setState(() {
@@ -143,29 +175,53 @@ class _LoginScreenState extends State<LoginScreen> {
 
                       if (error != null)
                         Padding(
-                          padding: const EdgeInsets.only(top: 10),
+                          padding: const EdgeInsets.only(
+                            top: 12,
+                          ),
                           child: Text(
                             error!,
                             style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .error,
                             ),
+                            textAlign: TextAlign.center,
                           ),
                         ),
 
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 20),
 
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton(
-                          onPressed: submit,
+                          onPressed:
+                              loading ? null : submit,
                           child: Padding(
                             padding: const EdgeInsets.all(14),
-                            child: Text(l.t('signIn')),
+                            child: loading
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child:
+                                        CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Text(l.t('signIn')),
                           ),
                         ),
                       ),
 
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
+
+                      Text(
+                        widget.locale.isArabic
+                            ? 'تسجيل الدخول الآمن'
+                            : 'Secure Login',
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall,
+                      ),
                     ],
                   ),
                 ),
