@@ -37,15 +37,34 @@ return item;
 return widget.ticket;
 }
 
+AppUser? get me=>widget.auth.currentUser;
+
+bool get canHandle {
+final user=me;
+if(user==null)return false;
+if(user.role==UserRole.admin||user.role==UserRole.engineer){
+return true;
+}
+return user.role==UserRole.technician&&ticket.technicianId==user.id;
+}
+
+bool get canAssign {
+final user=me;
+return user!=null&&
+(user.role==UserRole.admin||user.role==UserRole.engineer);
+}
+
 @override
 void initState(){
 super.initState();
 widget.store.addListener(_refresh);
+widget.auth.addListener(_refresh);
 }
 
 @override
 void dispose(){
 widget.store.removeListener(_refresh);
+widget.auth.removeListener(_refresh);
 _note.dispose();
 super.dispose();
 }
@@ -56,124 +75,90 @@ setState((){});
 }
 }
 
-void _showError(Object error){
+void _message(String text,{bool error=false}){
 if(!mounted)return;
-
 ScaffoldMessenger.of(context).showSnackBar(
 SnackBar(
-content:Text('حدث خطأ: $error'),
-backgroundColor:Colors.red,
+content:Text(text),
+backgroundColor:error?Colors.red:null,
 ),
 );
 }
 
 Future<void> _addNote() async {
-if(_savingNote)return;
+if(_savingNote||!canHandle)return;
 
 final value=_note.text.trim();
-
 if(value.isEmpty)return;
 
-final user=widget.auth.currentUser;
-
-setState((){
-_savingNote=true;
-});
+setState(()=>_savingNote=true);
 
 try{
 await widget.store.addNote(
 ticket,
 value,
-userName:user?.name??'',
-userRole:user!=null?roleArabic(user.role):'',
+userName:me?.name??'',
+userRole:me!=null?roleArabic(me!.role):'',
 );
 
 if(!mounted)return;
 
 _note.clear();
-
-ScaffoldMessenger.of(context).showSnackBar(
-const SnackBar(
-content:Text('تم حفظ الملاحظة بنجاح'),
-),
-);
+_message('تم حفظ الملاحظة بنجاح');
 }catch(e){
-_showError(e);
+_message('تعذر حفظ الملاحظة: $e',error:true);
 }finally{
 if(mounted){
-setState((){
-_savingNote=false;
-});
-}
-}
-}
-
-Future<void> _assignTechnician(String technician) async {
-if(_savingTechnician)return;
-
-setState((){
-_savingTechnician=true;
-});
-
-try{
-await widget.store.assignTechnician(
-ticket,
-technician,
-);
-
-if(!mounted)return;
-
-ScaffoldMessenger.of(context).showSnackBar(
-const SnackBar(
-content:Text('تم تعيين الفني بنجاح'),
-),
-);
-}catch(e){
-_showError(e);
-}finally{
-if(mounted){
-setState((){
-_savingTechnician=false;
-});
+setState(()=>_savingNote=false);
 }
 }
 }
 
 Future<void> _updateStatus(TicketStatus status) async {
-if(_savingStatus)return;
+if(_savingStatus||!canHandle)return;
 
-setState((){
-_savingStatus=true;
-});
+setState(()=>_savingStatus=true);
 
 try{
-await widget.store.updateStatus(
+await widget.store.updateStatus(ticket,status);
+if(!mounted)return;
+_message('تم تحديث حالة التذكرة');
+}catch(e){
+_message('تعذر تحديث الحالة: $e',error:true);
+}finally{
+if(mounted){
+setState(()=>_savingStatus=false);
+}
+}
+}
+
+Future<void> _assignTechnician(AppUser user) async {
+if(_savingTechnician||!canAssign)return;
+
+setState(()=>_savingTechnician=true);
+
+try{
+await widget.store.assignTechnician(
 ticket,
-status,
+user.name,
+technicianId:user.id,
 );
 
 if(!mounted)return;
-
-ScaffoldMessenger.of(context).showSnackBar(
-const SnackBar(
-content:Text('تم تحديث حالة التذكرة'),
-),
-);
+_message('تم تعيين الفني ${user.name}');
 }catch(e){
-_showError(e);
+_message('تعذر تعيين الفني: $e',error:true);
 }finally{
 if(mounted){
-setState((){
-_savingStatus=false;
-});
+setState(()=>_savingTechnician=false);
 }
 }
 }
 
 Future<void> _deleteTicket() async {
-if(_deleting)return;
+if(_deleting||me?.role!=UserRole.admin)return;
 
-final ok=await showDialog<bool>(
+final confirmed=await showDialog<bool>(
 context:context,
 builder:(dialogContext)=>AlertDialog(
 title:const Text('حذف التذكرة؟'),
@@ -191,34 +176,23 @@ child:const Text('حذف'),
 ),
 );
 
-if(ok!=true||!mounted)return;
+if(confirmed!=true||!mounted)return;
 
-setState((){
-_deleting=true;
-});
+setState(()=>_deleting=true);
 
 try{
 await widget.store.delete(ticket);
-
 if(!mounted)return;
-
 Navigator.pop(context);
 }catch(e){
-_showError(e);
-
+_message('تعذر حذف التذكرة: $e',error:true);
 if(mounted){
-setState((){
-_deleting=false;
-});
+setState(()=>_deleting=false);
 }
 }
 }
 
-Widget _row(
-IconData icon,
-String label,
-String value,
-){
+Widget _row(IconData icon,String label,String value){
 return Padding(
 padding:const EdgeInsets.symmetric(vertical:7),
 child:Row(
@@ -241,8 +215,8 @@ Expanded(child:Text(value)),
 
 @override
 Widget build(BuildContext context){
-final currentUser=widget.auth.currentUser;
 final currentTicket=ticket;
+final currentUser=me;
 
 final assignableUsers=widget.auth.users.where((user){
 return user.isActive&&
@@ -251,16 +225,12 @@ user.role==UserRole.engineer||
 user.role==UserRole.admin);
 }).toList();
 
-final technicianNames=assignableUsers
-.map((user)=>user.name)
-.toSet();
+final matching=assignableUsers.where(
+(user)=>user.id==currentTicket.technicianId,
+);
 
-String? selectedTechnician;
-
-if(currentTicket.technician.isNotEmpty&&
-technicianNames.contains(currentTicket.technician)){
-selectedTechnician=currentTicket.technician;
-}
+final String? selectedTechnicianId=
+matching.isEmpty?null:matching.first.id;
 
 return Scaffold(
 appBar:AppBar(
@@ -284,31 +254,11 @@ child:Padding(
 padding:const EdgeInsets.all(14),
 child:Column(
 children:[
-_row(
-Icons.person_outline,
-'المستخدم',
-currentTicket.requesterName,
-),
-_row(
-Icons.badge_outlined,
-'رقم الموظف',
-currentTicket.employeeId,
-),
-_row(
-Icons.business_outlined,
-'القسم',
-currentTicket.department,
-),
-_row(
-Icons.category_outlined,
-'النوع',
-currentTicket.category,
-),
-_row(
-Icons.flag_outlined,
-'الأولوية',
-priorityArabic(currentTicket.priority),
-),
+_row(Icons.person_outline,'المستخدم',currentTicket.requesterName),
+_row(Icons.badge_outlined,'رقم الموظف',currentTicket.employeeId),
+_row(Icons.business_outlined,'القسم',currentTicket.department),
+_row(Icons.category_outlined,'النوع',currentTicket.category),
+_row(Icons.flag_outlined,'الأولوية',priorityArabic(currentTicket.priority)),
 _row(
 Icons.engineering_outlined,
 'الفني',
@@ -328,32 +278,29 @@ statusArabic(currentTicket.status),
 
 const SizedBox(height:16),
 
-if(currentUser!=null&&currentUser.canHandleTickets)...[
+if(canAssign)...[
 DropdownButtonFormField<String>(
 key:ValueKey(
-'technician-${currentTicket.id}-${currentTicket.technician}',
+'technician-${currentTicket.id}-${currentTicket.technicianId}',
 ),
-initialValue:selectedTechnician,
+initialValue:selectedTechnicianId,
 decoration:const InputDecoration(
 labelText:'تعيين الفني',
 prefixIcon:Icon(Icons.engineering_outlined),
 border:OutlineInputBorder(),
 ),
-hint:const Text('غير معيّن'),
+hint:const Text('اختر الفني'),
 items:assignableUsers.map((user){
 return DropdownMenuItem<String>(
-value:user.name,
-child:Text(
-'${user.name} - ${roleArabic(user.role)}',
-),
+value:user.id,
+child:Text('${user.name} - ${roleArabic(user.role)}'),
 );
 }).toList(),
-onChanged:_savingTechnician
-?null
-:(value){
-if(value!=null){
-_assignTechnician(value);
-}
+onChanged:_savingTechnician?null:(value){
+if(value==null)return;
+final matches=assignableUsers.where((u)=>u.id==value);
+if(matches.isEmpty)return;
+_assignTechnician(matches.first);
 },
 ),
 
@@ -371,12 +318,10 @@ fontWeight:FontWeight.bold,
 ),
 
 const SizedBox(height:8),
-
 Text(currentTicket.description),
-
 const SizedBox(height:20),
 
-if(currentUser!=null&&currentUser.canHandleTickets)
+if(canHandle)...[
 DropdownButtonFormField<TicketStatus>(
 key:ValueKey(
 'status-${currentTicket.id}-${currentTicket.status.name}',
@@ -393,9 +338,7 @@ value:status,
 child:Text(statusArabic(status)),
 );
 }).toList(),
-onChanged:_savingStatus
-?null
-:(value){
+onChanged:_savingStatus?null:(value){
 if(value!=null){
 _updateStatus(value);
 }
@@ -406,11 +349,10 @@ if(_savingStatus)
 const LinearProgressIndicator(),
 
 const SizedBox(height:20),
+],
 
 Text(
-currentUser!=null&&currentUser.canHandleTickets
-?'ملاحظات الفني'
-:'تحديثات التذكرة',
+canHandle?'ملاحظات الفني':'تحديثات التذكرة',
 style:Theme.of(context).textTheme.titleMedium?.copyWith(
 fontWeight:FontWeight.bold,
 ),
@@ -431,9 +373,9 @@ child:Text(note),
 ),
 ),
 
-const SizedBox(height:8),
+const SizedBox(height:12),
 
-if(currentUser!=null&&currentUser.canHandleTickets)
+if(canHandle)
 Row(
 crossAxisAlignment:CrossAxisAlignment.end,
 children:[
@@ -458,9 +400,7 @@ icon:_savingNote
 ?const SizedBox(
 width:20,
 height:20,
-child:CircularProgressIndicator(
-strokeWidth:2,
-),
+child:CircularProgressIndicator(strokeWidth:2),
 )
 :const Icon(Icons.add_comment_outlined),
 ),
@@ -469,7 +409,7 @@ strokeWidth:2,
 
 const SizedBox(height:24),
 
-if(currentUser!=null&&currentUser.canDeleteTickets)
+if(currentUser?.role==UserRole.admin)
 OutlinedButton.icon(
 style:OutlinedButton.styleFrom(
 foregroundColor:Colors.red,
@@ -479,14 +419,10 @@ icon:_deleting
 ?const SizedBox(
 width:18,
 height:18,
-child:CircularProgressIndicator(
-strokeWidth:2,
-),
+child:CircularProgressIndicator(strokeWidth:2),
 )
 :const Icon(Icons.delete_outline),
-label:Text(
-_deleting?'جارٍ الحذف...':'حذف التذكرة',
-),
+label:Text(_deleting?'جارٍ الحذف...':'حذف التذكرة'),
 ),
 ],
 ),
