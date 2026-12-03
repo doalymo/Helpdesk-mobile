@@ -1,6 +1,7 @@
 name: helpdesk_mobile
-description: Simple Arabic Helpdesk ticketing application.
+description: Helpdesk Mobile - Android and Web Application
 publish_to: 'none'
+
 version: 1.0.0+1
 
 environment:
@@ -9,13 +10,24 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+
   cupertino_icons: ^1.0.8
+
   shared_preferences: ^2.3.2
 
+  # Firebase Core
+  firebase_core: ^4.7.0
+
+  # Firebase Authentication
+  firebase_auth: ^6.4.0
+
+  # Cloud Firestore Database
+  cloud_firestore: ^6.3.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
   flutter_lints: ^5.0.0
 
 flutter:
