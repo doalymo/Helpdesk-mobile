@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../models/app_user.dart';
 
 class AuthStore extends ChangeNotifier {
-  static const _usersKey = 'helpdesk_users_v2';
-  static const _sessionKey = 'helpdesk_session_v2';
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
 
   final List<AppUser> _users = [];
 
@@ -12,151 +14,123 @@ class AuthStore extends ChangeNotifier {
 
   List<AppUser> get users => List.unmodifiable(_users);
 
-  // Load saved users without creating default accounts
+  // Restore Firebase session
   Future<void> load() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    final raw = prefs.getStringList(_usersKey) ?? [];
-
+    currentUser = null;
     _users.clear();
 
-    // Load existing users only
-    _users.addAll(raw.map(AppUser.fromJson));
+    final firebaseUser = _auth.currentUser;
 
-    // Restore previous session
-    final session = prefs.getString(_sessionKey);
-
-    currentUser = null;
-
-    if (session != null) {
-      for (final user in _users) {
-        if (user.id == session && user.isActive) {
-          currentUser = user;
-          break;
-        }
+    if (firebaseUser != null) {
+      try {
+        await _loadUser(firebaseUser.uid);
+      } catch (_) {
+        currentUser = null;
+        _users.clear();
+        await _auth.signOut();
       }
     }
 
     notifyListeners();
   }
 
-  // Login
-  String? login(String email, String password) {
-    final matches = _users.where(
-      (u) =>
-          u.email.toLowerCase() == email.trim().toLowerCase() &&
-          u.password == password,
-    ).toList();
+  // Load user profile from Firestore
+  Future<void> _loadUser(String uid) async {
+    final document = await _db
+        .collection('users')
+        .doc(uid)
+        .get();
 
-    if (matches.isEmpty) {
-      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+    if (!document.exists || document.data() == null) {
+      throw Exception('User profile not found');
     }
 
-    if (!matches.first.isActive) {
-      return 'هذا الحساب معطّل';
-    }
-
-    currentUser = matches.first;
-
-    SharedPreferences.getInstance().then(
-      (prefs) => prefs.setString(
-        _sessionKey,
-        currentUser!.id,
-      ),
+    final user = AppUser.fromFirestore(
+      uid,
+      document.data()!,
     );
 
-    notifyListeners();
-
-    return null;
-  }
-
-  // Logout
-  Future<void> logout() async {
-    currentUser = null;
-
-    final prefs = await SharedPreferences.getInstance();
-
-    await prefs.remove(_sessionKey);
-
-    notifyListeners();
-  }
-
-  // Add new user
-  Future<String?> addUser(AppUser user) async {
-    if (_users.any(
-      (u) => u.email.toLowerCase() == user.email.toLowerCase(),
-    )) {
-      return 'البريد مستخدم بالفعل';
+    if (!user.isActive) {
+      throw Exception('Account disabled');
     }
 
+    currentUser = user;
+
+    _users.clear();
     _users.add(user);
 
-    await _save();
-
     notifyListeners();
-
-    return null;
   }
 
-  // Update existing user
-  Future<String?> updateUser(AppUser user) async {
-    if (_users.any(
-      (u) =>
-          u.id != user.id &&
-          u.email.toLowerCase() == user.email.toLowerCase(),
-    )) {
-      return 'البريد مستخدم بالفعل';
-    }
+  // Firebase Login
+  Future<String?> login(
+    String email,
+    String password,
+  ) async {
+    try {
+      final credential =
+          await _auth.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
 
-    // Replace the existing user with the updated user
-    final index = _users.indexWhere((u) => u.id == user.id);
+      final firebaseUser = credential.user;
 
-    if (index == -1) {
-      return 'المستخدم غير موجود';
-    }
-
-    _users[index] = user;
-
-    // Refresh current user if updated
-    if (currentUser?.id == user.id) {
-      currentUser = user.isActive ? user : null;
-
-      if (!user.isActive) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.remove(_sessionKey);
+      if (firebaseUser == null) {
+        return 'فشل تسجيل الدخول';
       }
-    }
 
-    await _save();
+      await _loadUser(firebaseUser.uid);
 
-    notifyListeners();
+      return null;
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'invalid-credential' ||
+          e.code == 'wrong-password' ||
+          e.code == 'user-not-found') {
+        return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+      }
 
-    return null;
-  }
+      if (e.code == 'too-many-requests') {
+        return 'محاولات كثيرة، حاول لاحقًا';
+      }
 
-  // Delete user
-  Future<void> deleteUser(AppUser user) async {
-    _users.removeWhere((u) => u.id == user.id);
+      if (e.code == 'network-request-failed') {
+        return 'تحقق من اتصال الإنترنت';
+      }
 
-    if (currentUser?.id == user.id) {
+      return 'تعذر تسجيل الدخول: ${e.code}';
+    } catch (_) {
       currentUser = null;
+      _users.clear();
 
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_sessionKey);
+      await _auth.signOut();
+      notifyListeners();
+
+      return 'تعذر تحميل بيانات المستخدم أو الحساب غير نشط';
     }
+  }
 
-    await _save();
+  // Firebase Logout
+  Future<void> logout() async {
+    await _auth.signOut();
+
+    currentUser = null;
+    _users.clear();
 
     notifyListeners();
   }
 
-  // Save users locally
-  Future<void> _save() async {
-    final prefs = await SharedPreferences.getInstance();
+  // User management will be connected to
+  // secure server-side administration later.
+  Future<String?> addUser(AppUser user) async {
+    return 'إضافة المستخدمين غير متاحة مؤقتًا';
+  }
 
-    await prefs.setStringList(
-      _usersKey,
-      _users.map((u) => u.toJson()).toList(),
-    );
+  Future<String?> updateUser(AppUser user) async {
+    return 'تعديل المستخدمين غير متاح مؤقتًا';
+  }
+
+  Future<void> deleteUser(AppUser user) async {
+    // Disabled until secure administration is ready.
   }
 }
