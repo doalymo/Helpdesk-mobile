@@ -59,6 +59,7 @@ State<HelpdeskApp> createState()=>_HelpdeskAppState();
 
 class _HelpdeskAppState extends State<HelpdeskApp> {
 String? _syncedUserId;
+int _syncGeneration=0;
 
 @override
 void initState(){
@@ -82,81 +83,7 @@ setState((){});
 void _syncForCurrentUser(){
 final uid=widget.auth.currentUser?.id;
 
-if(uid==_syncedUserId){
-return;
-}
+if(uid==_syncedUserId)return;
 
 _syncedUserId=uid;
-
-if(uid==null){
-unawaited(widget.tickets.stopSync());
-}else{
-unawaited(widget.tickets.startSync());
-}
-}
-
-@override
-void dispose(){
-widget.auth.removeListener(_onAuthChanged);
-widget.locale.removeListener(_refresh);
-super.dispose();
-}
-
-@override
-Widget build(BuildContext context){
-const seed=Color(0xFF006B5F);
-
-return MaterialApp(
-debugShowCheckedModeBanner:false,
-title:widget.locale.isArabic
-?'مركز الدعم'
-:'Helpdesk Center',
-
-locale:Locale(widget.locale.languageCode),
-
-builder:(context,child)=>Directionality(
-textDirection:widget.locale.isArabic
-?TextDirection.rtl
-:TextDirection.ltr,
-child:child!,
-),
-
-theme:ThemeData(
-colorScheme:ColorScheme.fromSeed(
-seedColor:seed,
-),
-useMaterial3:true,
-cardTheme:const CardThemeData(
-elevation:0,
-),
-inputDecorationTheme:InputDecorationTheme(
-border:OutlineInputBorder(
-borderRadius:BorderRadius.circular(12),
-),
-),
-),
-
-darkTheme:ThemeData(
-colorScheme:ColorScheme.fromSeed(
-seedColor:seed,
-brightness:Brightness.dark,
-),
-useMaterial3:true,
-),
-
-themeMode:ThemeMode.system,
-
-home:widget.auth.currentUser==null
-?LoginScreen(
-auth:widget.auth,
-locale:widget.locale,
-)
-:HomeScreen(
-store:widget.tickets,
-auth:widget.auth,
-assets:widget.assets,
-locale:widget.locale,
-),
-);
-}
-}
+final generation=++_syncGeneration
