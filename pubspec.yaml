@@ -15,7 +15,8 @@ dependencies:
 
   shared_preferences: ^2.3.2
 
-  audioplayers: ^6.5.1.1
+  # Notification Sound
+  audioplayers: ^6.5.1
 
   # Firebase Core
   firebase_core: ^4.7.0
@@ -34,3 +35,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # Notification Sound Asset
+  assets:
+    - assets/sounds/notification.mp3
