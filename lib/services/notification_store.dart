@@ -37,12 +37,10 @@ class NotificationStore extends ChangeNotifier {
   String? _userId;
 
   bool _initialized = false;
-
   bool _soundEnabled = true;
+  bool _disposed = false;
 
   int _sessionGeneration = 0;
-
-  bool _disposed = false;
 
   List<HelpdeskNotification> get notifications =>
       List.unmodifiable(_notifications);
@@ -70,15 +68,11 @@ class NotificationStore extends ChangeNotifier {
     _ticketStore?.removeListener(_onTicketsChanged);
 
     _ticketStore = null;
-
     _userId = userId;
-
     _initialized = false;
 
     _notifications.clear();
-
     _previousTickets.clear();
-
     _readIds.clear();
 
     notifyListeners();
@@ -104,13 +98,22 @@ class NotificationStore extends ChangeNotifier {
 
       store.addListener(_onTicketsChanged);
 
-      // Capture existing tickets without notifications.
       _onTicketsChanged();
     } catch (e) {
       debugPrint(
         'Notification initialization error: $e',
       );
     }
+  }
+
+  String _actorName(Ticket ticket) {
+    final name = ticket.lastActionByName.trim();
+
+    if (name.isNotEmpty) {
+      return name;
+    }
+
+    return 'مستخدم غير معروف';
   }
 
   void _onTicketsChanged() {
@@ -144,15 +147,24 @@ class NotificationStore extends ChangeNotifier {
 
       final previous = _previousTickets[ticket.id];
 
+      final actor = _actorName(ticket);
+
       if (previous == null) {
+        final creator =
+            ticket.lastActionType == 'created'
+                ? actor
+                : ticket.requesterName.trim().isNotEmpty
+                    ? ticket.requesterName
+                    : 'مستخدم غير معروف';
+
         _add(
           ticket.id,
           '🎫 تذكرة جديدة',
-          ticket.subject,
+          'قام $creator بإنشاء تذكرة جديدة: '
+              '${ticket.subject}',
         );
 
         hasNewNotifications = true;
-
         continue;
       }
 
@@ -167,8 +179,9 @@ class NotificationStore extends ChangeNotifier {
         _add(
           ticket.id,
           '🔄 تحديث حالة التذكرة',
-          '${ticket.subject}: '
-          '${statusArabic(ticket.status)}',
+          'قام $actor بتغيير حالة التذكرة '
+              '${ticket.subject} إلى '
+              '${statusArabic(ticket.status)}',
         );
 
         hasNewNotifications = true;
@@ -176,11 +189,17 @@ class NotificationStore extends ChangeNotifier {
 
       // Technician assignment changed.
       if (oldParts[1] != ticket.technicianId) {
+        final technician =
+            ticket.technician.trim().isEmpty
+                ? 'غير محدد'
+                : ticket.technician;
+
         _add(
           ticket.id,
           '👨‍🔧 تعيين فني',
-          '${ticket.subject}: '
-          '${ticket.technician}',
+          'قام $actor بتعيين الفني '
+              '$technician للتذكرة '
+              '${ticket.subject}',
         );
 
         hasNewNotifications = true;
@@ -194,7 +213,8 @@ class NotificationStore extends ChangeNotifier {
         _add(
           ticket.id,
           '💬 ملاحظة جديدة',
-          ticket.subject,
+          'قام $actor بإضافة ملاحظة جديدة '
+              'على التذكرة ${ticket.subject}',
         );
 
         hasNewNotifications = true;
@@ -209,7 +229,6 @@ class NotificationStore extends ChangeNotifier {
 
     notifyListeners();
 
-    // Play only one sound per update batch.
     if (hasNewNotifications && _soundEnabled) {
       unawaited(_playNotificationSound());
     }
@@ -233,7 +252,6 @@ class NotificationStore extends ChangeNotifier {
 
     _notifications.insert(0, notification);
 
-    // Keep the latest 100 notifications.
     if (_notifications.length > 100) {
       _notifications.removeLast();
     }
@@ -241,7 +259,6 @@ class NotificationStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Play notification sound.
   Future<void> _playNotificationSound() async {
     if (_disposed || !_soundEnabled) {
       return;
@@ -266,7 +283,6 @@ class NotificationStore extends ChangeNotifier {
     }
   }
 
-  // Enable or disable notification sound.
   void setSoundEnabled(bool enabled) {
     if (_disposed) return;
 
@@ -279,7 +295,6 @@ class NotificationStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Mark one notification as read.
   Future<void> markAsRead(String id) async {
     if (_disposed) return;
 
@@ -290,7 +305,6 @@ class NotificationStore extends ChangeNotifier {
     await _saveReadIds();
   }
 
-  // Mark all notifications as read.
   Future<void> markAllAsRead() async {
     if (_disposed) return;
 
@@ -307,7 +321,6 @@ class NotificationStore extends ChangeNotifier {
     return _readIds.contains(id);
   }
 
-  // Save read notifications locally.
   Future<void> _saveReadIds() async {
     final userId = _userId;
 
@@ -315,15 +328,13 @@ class NotificationStore extends ChangeNotifier {
       return;
     }
 
-    final savedIds = _readIds.toList();
-
     try {
       final prefs =
           await SharedPreferences.getInstance();
 
       await prefs.setStringList(
         'helpdesk_read_notifications_$userId',
-        savedIds,
+        _readIds.toList(),
       );
     } catch (e) {
       debugPrint(
@@ -332,7 +343,6 @@ class NotificationStore extends ChangeNotifier {
     }
   }
 
-  // Stop notifications when user logs out.
   void stop() {
     if (_disposed) return;
 
@@ -341,15 +351,11 @@ class NotificationStore extends ChangeNotifier {
     _ticketStore?.removeListener(_onTicketsChanged);
 
     _ticketStore = null;
-
     _userId = null;
-
     _initialized = false;
 
     _notifications.clear();
-
     _previousTickets.clear();
-
     _readIds.clear();
 
     unawaited(_audioPlayer.stop());
