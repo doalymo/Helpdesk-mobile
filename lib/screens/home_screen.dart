@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../models/app_user.dart';
 import '../models/ticket.dart';
+
 import '../services/auth_store.dart';
 import '../services/asset_store.dart';
 import '../services/locale_store.dart';
 import '../services/ticket_store.dart';
 import '../services/notification_store.dart';
+
 import '../widgets/ticket_card.dart';
 
 import 'create_ticket_screen.dart';
@@ -30,7 +32,8 @@ class HomeScreen extends StatefulWidget {
   final LocaleStore locale;
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<HomeScreen> createState() =>
+      _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
@@ -54,6 +57,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _startNotifications();
   }
+
+  // =====================================
+  // NOTIFICATIONS
+  // =====================================
 
   void _startNotifications() {
     final user = widget.auth.currentUser;
@@ -99,6 +106,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // =====================================
+  // REFRESH TICKETS
+  // =====================================
+
   Future<void> _refreshTickets() async {
     try {
       await widget.store.startSync();
@@ -108,7 +119,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (widget.store.syncError != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(widget.store.syncError!),
+            content: Text(
+              widget.store.syncError!,
+            ),
           ),
         );
       }
@@ -125,6 +138,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // =====================================
+  // OPEN TICKET
+  // =====================================
+
   void _openTicket(Ticket ticket) {
     Navigator.push(
       context,
@@ -137,6 +154,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
+  // =====================================
+  // OPEN NOTIFICATIONS
+  // =====================================
 
   void _openNotifications() {
     Navigator.push(
@@ -151,7 +172,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Open SLA Management for Admin only.
+  // =====================================
+  // SLA MANAGEMENT
+  // =====================================
+
   void _openSlaManagement() {
     final user = widget.auth.currentUser;
 
@@ -171,6 +195,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
+  // =====================================
+  // NOTIFICATION BUTTON
+  // =====================================
 
   Widget _notificationButton() {
     return ListenableBuilder(
@@ -195,9 +223,47 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // =====================================
+  // TICKET ACCESS PERMISSIONS
+  // =====================================
+
+  bool _canViewTicket(
+    AppUser user,
+    Ticket ticket,
+  ) {
+    if (!user.isActive) {
+      return false;
+    }
+
+    // Admin and Engineer see all tickets.
+    if (user.role == UserRole.admin ||
+        user.role == UserRole.engineer) {
+      return true;
+    }
+
+    // Technician sees:
+    // 1. Tickets requested by them.
+    // 2. Tickets directly assigned to them.
+    // 3. Tickets containing tasks assigned to them.
+    if (user.role == UserRole.technician) {
+      return ticket.requesterId == user.id ||
+          ticket.technicianId == user.id ||
+          ticket.hasTaskAssignedTo(user.id);
+    }
+
+    // Regular users see their own tickets only.
+    return ticket.requesterId == user.id;
+  }
+
+  // =====================================
+  // MAIN SCREEN
+  // =====================================
+
   @override
   Widget build(BuildContext context) {
-    final l = L10n(widget.locale.languageCode);
+    final l = L10n(
+      widget.locale.languageCode,
+    );
 
     final user = widget.auth.currentUser;
 
@@ -209,38 +275,38 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    final isAdmin = user.role == UserRole.admin;
+    final isAdmin =
+        user.role == UserRole.admin;
 
-    final accessible = widget.store.tickets.where(
-      (ticket) {
-        if (user.role == UserRole.admin ||
-            user.role == UserRole.engineer) {
-          return true;
-        }
-
-        if (user.role == UserRole.technician) {
-          return ticket.technicianId == user.id ||
-              ticket.requesterId == user.id;
-        }
-
-        return ticket.requesterId == user.id;
-      },
-    ).toList();
+    // Filter tickets by user permissions.
+    final accessible = widget.store.tickets
+        .where(
+          (ticket) => _canViewTicket(
+            user,
+            ticket,
+          ),
+        )
+        .toList();
 
     final search = query.toLowerCase().trim();
 
+    // Apply status and search filters.
     final tickets = accessible.where(
       (ticket) {
-        return (filter == null ||
-                ticket.status == filter) &&
-            (search.isEmpty ||
-                ticket.id.toLowerCase().contains(search) ||
-                ticket.subject
-                    .toLowerCase()
-                    .contains(search) ||
-                ticket.requesterName
-                    .toLowerCase()
-                    .contains(search));
+        return (
+          filter == null ||
+          ticket.status == filter
+        ) &&
+        (
+          search.isEmpty ||
+          ticket.id.toLowerCase().contains(search) ||
+          ticket.subject
+              .toLowerCase()
+              .contains(search) ||
+          ticket.requesterName
+              .toLowerCase()
+              .contains(search)
+        );
       },
     ).toList();
 
@@ -268,6 +334,10 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           _notificationButton(),
 
+          // =================================
+          // ASSET MANAGEMENT
+          // =================================
+
           IconButton(
             tooltip: l.t('assets'),
             onPressed: () => Navigator.push(
@@ -284,13 +354,18 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
+          // =================================
+          // USER MANAGEMENT
+          // =================================
+
           if (user.canManageUsers)
             IconButton(
               tooltip: l.t('users'),
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => UserManagementScreen(
+                  builder: (_) =>
+                      UserManagementScreen(
                     auth: widget.auth,
                   ),
                 ),
@@ -300,7 +375,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-          // SLA Management button for Admin.
+          // =================================
+          // SLA MANAGEMENT
+          // =================================
+
           if (isAdmin)
             IconButton(
               tooltip: 'SLA Management',
@@ -309,6 +387,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 Icons.timer_outlined,
               ),
             ),
+
+          // =================================
+          // MAIN MENU
+          // =================================
 
           PopupMenuButton<String>(
             onSelected: (value) async {
@@ -324,6 +406,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 _openSlaManagement();
               }
             },
+
             itemBuilder: (_) => [
               if (isAdmin)
                 const PopupMenuItem(
@@ -348,20 +431,33 @@ class _HomeScreenState extends State<HomeScreen> {
 
               PopupMenuItem(
                 value: 'logout',
-                child: Text(l.t('logout')),
+                child: Text(
+                  l.t('logout'),
+                ),
               ),
             ],
           ),
         ],
       ),
 
+      // =====================================
+      // DASHBOARD
+      // =====================================
+
       body: RefreshIndicator(
         onRefresh: _refreshTickets,
+
         child: ListView(
           physics:
               const AlwaysScrollableScrollPhysics(),
+
           padding: const EdgeInsets.all(16),
+
           children: [
+            // =================================
+            // TICKET STATISTICS
+            // =================================
+
             GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
@@ -370,6 +466,7 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisSpacing: 10,
               mainAxisSpacing: 10,
               childAspectRatio: 1.7,
+
               children: [
                 _Stat(
                   'مفتوحة',
@@ -397,8 +494,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       .length,
                   Colors.blue,
                   () => setState(
-                    () =>
-                        filter = TicketStatus.inProgress,
+                    () => filter =
+                        TicketStatus.inProgress,
                   ),
                 ),
 
@@ -413,7 +510,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       .length,
                   Colors.green,
                   () => setState(
-                    () => filter = TicketStatus.resolved,
+                    () => filter =
+                        TicketStatus.resolved,
                   ),
                 ),
 
@@ -430,6 +528,66 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 16),
 
+            // =================================
+            // PENDING STATUS SUMMARY
+            // =================================
+
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ActionChip(
+                  avatar: const Icon(
+                    Icons.person_outline,
+                    size: 18,
+                    color: Colors.orange,
+                  ),
+                  label: Text(
+                    'انتظار المستخدم: '
+                    '${accessible.where(
+                      (t) =>
+                          t.status ==
+                          TicketStatus.pendingUser,
+                    ).length}',
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      filter =
+                          TicketStatus.pendingUser;
+                    });
+                  },
+                ),
+
+                ActionChip(
+                  avatar: const Icon(
+                    Icons.inventory_2_outlined,
+                    size: 18,
+                    color: Colors.purple,
+                  ),
+                  label: Text(
+                    'انتظار المورّد: '
+                    '${accessible.where(
+                      (t) =>
+                          t.status ==
+                          TicketStatus.pendingVendor,
+                    ).length}',
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      filter =
+                          TicketStatus.pendingVendor;
+                    });
+                  },
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            // =================================
+            // SEARCH
+            // =================================
+
             TextField(
               onChanged: (value) {
                 setState(() {
@@ -444,12 +602,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 14),
 
+            // =================================
+            // TICKET LIST HEADER
+            // =================================
+
             Row(
               children: [
                 Text(
                   filter == null
                       ? 'التذاكر'
                       : statusArabic(filter!),
+
                   style: Theme.of(context)
                       .textTheme
                       .titleMedium
@@ -474,6 +637,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
 
+            // =================================
+            // SYNC STATUS
+            // =================================
+
             if (widget.store.isSyncing)
               const LinearProgressIndicator(),
 
@@ -489,6 +656,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+
+            // =================================
+            // TICKETS
+            // =================================
 
             if (tickets.isEmpty)
               Padding(
@@ -512,7 +683,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ...tickets.map(
                 (ticket) => TicketCard(
                   ticket: ticket,
-                  onTap: () => _openTicket(ticket),
+                  onTap: () =>
+                      _openTicket(ticket),
                 ),
               ),
 
@@ -520,6 +692,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
+
+      // =====================================
+      // CREATE TICKET
+      // =====================================
 
       floatingActionButton:
           FloatingActionButton.extended(
@@ -533,11 +709,17 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         icon: const Icon(Icons.add),
-        label: Text(l.t('newTicket')),
+        label: Text(
+          l.t('newTicket'),
+        ),
       ),
     );
   }
 }
+
+// =====================================
+// NOTIFICATIONS SCREEN
+// =====================================
 
 class _NotificationsScreen extends StatefulWidget {
   const _NotificationsScreen({
@@ -611,11 +793,13 @@ class _NotificationsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final items = widget.notifications.notifications;
+    final items =
+        widget.notifications.notifications;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('الإشعارات'),
+
         actions: [
           TextButton(
             onPressed: items.isEmpty
@@ -639,20 +823,27 @@ class _NotificationsScreenState
                     size: 64,
                   ),
                   SizedBox(height: 12),
-                  Text('لا توجد إشعارات حاليًا'),
+                  Text(
+                    'لا توجد إشعارات حاليًا',
+                  ),
                 ],
               ),
             )
+
           : ListView.separated(
               padding: const EdgeInsets.all(12),
               itemCount: items.length,
+
               separatorBuilder: (_, __) =>
                   const SizedBox(height: 6),
-              itemBuilder: (context, index) {
-                final notification = items[index];
 
-                final isRead = widget.notifications
-                    .isRead(notification.id);
+              itemBuilder: (context, index) {
+                final notification =
+                    items[index];
+
+                final isRead =
+                    widget.notifications
+                        .isRead(notification.id);
 
                 return Card(
                   color: isRead
@@ -681,14 +872,19 @@ class _NotificationsScreenState
                       crossAxisAlignment:
                           CrossAxisAlignment.start,
                       children: [
-                        Text(notification.message),
+                        Text(
+                          notification.message,
+                        ),
+
                         const SizedBox(height: 4),
+
                         Text(
                           '${notification.createdAt.day}/'
                           '${notification.createdAt.month}/'
                           '${notification.createdAt.year} '
                           '${notification.createdAt.hour.toString().padLeft(2, '0')}:'
                           '${notification.createdAt.minute.toString().padLeft(2, '0')}',
+
                           style: const TextStyle(
                             fontSize: 11,
                           ),
@@ -712,6 +908,10 @@ class _NotificationsScreenState
   }
 }
 
+// =====================================
+// STATISTICS CARD
+// =====================================
+
 class _Stat extends StatelessWidget {
   const _Stat(
     this.label,
@@ -731,13 +931,16 @@ class _Stat extends StatelessWidget {
       child: InkWell(
         onTap: tap,
         borderRadius: BorderRadius.circular(14),
+
         child: Padding(
           padding: const EdgeInsets.all(12),
+
           child: Row(
             children: [
               Container(
                 width: 8,
                 height: 44,
+
                 decoration: BoxDecoration(
                   color: color,
                   borderRadius:
@@ -753,6 +956,7 @@ class _Stat extends StatelessWidget {
                       MainAxisAlignment.center,
                   crossAxisAlignment:
                       CrossAxisAlignment.start,
+
                   children: [
                     Text(
                       '$value',
@@ -761,6 +965,7 @@ class _Stat extends StatelessWidget {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
+
                     Text(
                       label,
                       style: const TextStyle(
