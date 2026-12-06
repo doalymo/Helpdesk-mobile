@@ -32,6 +32,13 @@ class TicketTask {
     this.completedAt,
     this.createdById = '',
     this.createdByName = '',
+
+    // Activity information
+    this.lastActionType = '',
+    this.lastActionById = '',
+    this.lastActionByName = '',
+    this.lastActionByRole = '',
+    this.lastActionAt,
   });
 
   final String id;
@@ -50,6 +57,13 @@ class TicketTask {
 
   String createdById;
   String createdByName;
+
+  // Last activity
+  String lastActionType;
+  String lastActionById;
+  String lastActionByName;
+  String lastActionByRole;
+  DateTime? lastActionAt;
 
   bool isAssignedTo(String uid) {
     return assignedToId.isNotEmpty &&
@@ -73,6 +87,13 @@ class TicketTask {
       'completedAt': completedAt?.toIso8601String(),
       'createdById': createdById,
       'createdByName': createdByName,
+
+      // Activity fields
+      'lastActionType': lastActionType,
+      'lastActionById': lastActionById,
+      'lastActionByName': lastActionByName,
+      'lastActionByRole': lastActionByRole,
+      'lastActionAt': lastActionAt?.toIso8601String(),
     };
   }
 
@@ -98,8 +119,7 @@ class TicketTask {
           map['assignedToName']?.toString() ?? '',
 
       status: TaskStatus.values.firstWhere(
-        (value) =>
-            value.name == map['status'],
+        (value) => value.name == map['status'],
         orElse: () => TaskStatus.pending,
       ),
 
@@ -117,6 +137,23 @@ class TicketTask {
 
       createdByName:
           map['createdByName']?.toString() ?? '',
+
+      // Compatible with older tasks
+      lastActionType:
+          map['lastActionType']?.toString() ?? '',
+
+      lastActionById:
+          map['lastActionById']?.toString() ?? '',
+
+      lastActionByName:
+          map['lastActionByName']?.toString() ?? '',
+
+      lastActionByRole:
+          map['lastActionByRole']?.toString() ?? '',
+
+      lastActionAt: DateTime.tryParse(
+        map['lastActionAt']?.toString() ?? '',
+      ),
     );
   }
 
@@ -126,8 +163,7 @@ class TicketTask {
 
   factory TicketTask.fromJson(String source) {
     return TicketTask.fromMap(
-      jsonDecode(source)
-          as Map<String, dynamic>,
+      jsonDecode(source) as Map<String, dynamic>,
     );
   }
 }
