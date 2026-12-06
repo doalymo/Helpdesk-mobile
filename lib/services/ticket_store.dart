@@ -8,6 +8,97 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ticket.dart';
 import '../models/app_user.dart';
 
+class SlaSettings {
+  const SlaSettings({
+    this.responseHours = 8,
+    this.resolutionHours = 16,
+    this.workStartHour = 8,
+    this.workEndHour = 17,
+    this.workDays = const [7, 1, 2, 3, 4],
+    this.utcOffsetMinutes = 180,
+  });
+
+  final double responseHours;
+  final double resolutionHours;
+  final int workStartHour;
+  final int workEndHour;
+  final List<int> workDays;
+  final int utcOffsetMinutes;
+
+  factory SlaSettings.fromMap(Map<String, dynamic> map) {
+    double positiveHours(dynamic value, double fallback) {
+      final parsed = value is num
+          ? value.toDouble()
+          : double.tryParse(value?.toString() ?? '');
+
+      if (parsed == null ||
+          !parsed.isFinite ||
+          parsed <= 0 ||
+          parsed > 10000) {
+        return fallback;
+      }
+
+      return parsed;
+    }
+
+    int hour(dynamic value, int fallback) {
+      final parsed = value is num
+          ? value.toInt()
+          : int.tryParse(value?.toString() ?? '');
+
+      if (parsed == null || parsed < 0 || parsed > 24) {
+        return fallback;
+      }
+
+      return parsed;
+    }
+
+    final start = hour(map['workStartHour'], 8);
+    final end = hour(map['workEndHour'], 17);
+
+    final rawDays = map['workDays'];
+    final days = rawDays is List
+        ? rawDays
+            .map((e) => int.tryParse(e.toString()))
+            .whereType<int>()
+            .where((e) => e >= 1 && e <= 7)
+            .toSet()
+            .toList()
+        : <int>[];
+
+    final offset = map['utcOffsetMinutes'] is num
+        ? (map['utcOffsetMinutes'] as num).toInt()
+        : 180;
+
+    return SlaSettings(
+      responseHours: positiveHours(
+        map['responseHours'],
+        8,
+      ),
+      resolutionHours: positiveHours(
+        map['resolutionHours'],
+        16,
+      ),
+      workStartHour: start < end ? start : 8,
+      workEndHour: start < end ? end : 17,
+      workDays: days.isEmpty
+          ? const [7, 1, 2, 3, 4]
+          : days,
+      utcOffsetMinutes:
+          offset >= -720 && offset <= 840 ? offset : 180,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'responseHours': responseHours,
+        'resolutionHours': resolutionHours,
+        'workStartHour': workStartHour,
+        'workEndHour': workEndHour,
+        'workDays': workDays,
+        'utcOffsetMinutes': utcOffsetMinutes,
+      };
+}
+
 class TicketStore extends ChangeNotifier {
   static const _storageKey = 'helpdesk_tickets_v1';
 
@@ -17,8 +108,9 @@ class TicketStore extends ChangeNotifier {
   final List<Ticket> _tickets = [];
   final List<Ticket> _localBackup = [];
 
-  final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
-      _subscriptions = [];
+  final List<
+      StreamSubscription<
+          QuerySnapshot<Map<String, dynamic>>>> _subscriptions = [];
 
   final Map<String, Map<String, Ticket>> _queryResults = {};
 
@@ -30,6 +122,10 @@ class TicketStore extends ChangeNotifier {
 
   List<Ticket> get tickets => List.unmodifiable(_tickets);
   List<Ticket> get localBackup => List.unmodifiable(_localBackup);
+
+  SlaSettings _slaSettings = const SlaSettings();
+
+  SlaSettings get slaSettings => _slaSettings;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -51,7 +147,8 @@ class TicketStore extends ChangeNotifier {
 
   Future<void> _cancelSubscriptions() async {
     final old = List<
-        StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>.from(
+        StreamSubscription<
+            QuerySnapshot<Map<String, dynamic>>>>.from(
       _subscriptions,
     );
 
@@ -77,6 +174,9 @@ class TicketStore extends ChangeNotifier {
 
     if (generation != _generation) return;
 
+    _tickets.clear();
+    _queryResults.clear();
+
     isSyncing = true;
     syncError = null;
     notifyListeners();
@@ -84,7 +184,8 @@ class TicketStore extends ChangeNotifier {
     try {
       final uid = signedIn.uid;
 
-      final profile = await _db.collection('users').doc(uid).get();
+      final profile =
+          await _db.collection('users').doc(uid).get();
 
       if (generation != _generation) return;
 
@@ -92,13 +193,17 @@ class TicketStore extends ChangeNotifier {
         throw StateError('ملف المستخدم غير موجود');
       }
 
-      final user = AppUser.fromFirestore(uid, profile.data()!);
+      final user = AppUser.fromFirestore(
+        uid,
+        profile.data()!,
+      );
 
       if (!user.isActive) {
         throw StateError('الحساب غير نشط');
       }
 
-      final queries = <String, Query<Map<String, dynamic>>>{};
+      final queries =
+          <String, Query<Map<String, dynamic>>>{};
 
       if (user.role == UserRole.admin ||
           user.role == UserRole.engineer) {
@@ -187,7 +292,9 @@ class TicketStore extends ChangeNotifier {
     }
 
     final sorted = merged.values.toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      ..sort(
+        (a, b) => b.createdAt.compareTo(a.createdAt),
+      );
 
     _tickets
       ..clear()
@@ -218,17 +325,20 @@ class TicketStore extends ChangeNotifier {
     return uid;
   }
 
-  // Get the actual signed-in user's name and role.
   Future<Map<String, String>> _currentActor() async {
     final uid = _requireUid();
 
-    final snapshot = await _db.collection('users').doc(uid).get();
+    final snapshot =
+        await _db.collection('users').doc(uid).get();
 
     if (!snapshot.exists || snapshot.data() == null) {
       throw StateError('ملف المستخدم غير موجود');
     }
 
-    final user = AppUser.fromFirestore(uid, snapshot.data()!);
+    final user = AppUser.fromFirestore(
+      uid,
+      snapshot.data()!,
+    );
 
     if (!user.isActive) {
       throw StateError('الحساب غير نشط');
@@ -255,20 +365,204 @@ class TicketStore extends ChangeNotifier {
     };
   }
 
-  // Create a new ticket.
+  // Load configurable SLA settings from Firestore.
+  Future<SlaSettings> loadSlaSettings() async {
+    final snapshot =
+        await _db.collection('settings').doc('sla').get();
+
+    final data = snapshot.data();
+
+    _slaSettings = data == null
+        ? const SlaSettings()
+        : SlaSettings.fromMap(data);
+
+    notifyListeners();
+
+    return _slaSettings;
+  }
+
+  // Only Admin can update SLA settings.
+  Future<void> updateSlaSettings(
+    SlaSettings settings,
+  ) async {
+    final uid = _requireUid();
+
+    final profile =
+        await _db.collection('users').doc(uid).get();
+
+    if (!profile.exists || profile.data() == null) {
+      throw StateError('ملف المستخدم غير موجود');
+    }
+
+    final user = AppUser.fromFirestore(
+      uid,
+      profile.data()!,
+    );
+
+    if (!user.isActive || user.role != UserRole.admin) {
+      throw StateError(
+        'تعديل إعدادات SLA متاح للمدير فقط',
+      );
+    }
+
+    final validated = SlaSettings.fromMap(
+      settings.toMap(),
+    );
+
+    await _db.collection('settings').doc('sla').set({
+      ...validated.toMap(),
+      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedBy': uid,
+    });
+
+    _slaSettings = validated;
+    notifyListeners();
+  }
+
+  // Calculate a deadline using business hours only.
+  DateTime _addBusinessMinutes(
+    DateTime start,
+    int minutes,
+    SlaSettings settings,
+  ) {
+    final offset = Duration(
+      minutes: settings.utcOffsetMinutes,
+    );
+
+    // UTC-based wall clock avoids dependence on device timezone.
+    var cursor = start.toUtc().add(offset);
+    var remaining = minutes;
+
+    final startHour = settings.workStartHour;
+    final endHour = settings.workEndHour;
+
+    // Safety limit for unusually large SLA values.
+    for (var dayCount = 0;
+        dayCount < 10000;
+        dayCount++) {
+      final dayStart = DateTime.utc(
+        cursor.year,
+        cursor.month,
+        cursor.day,
+        startHour,
+      );
+
+      final dayEnd = DateTime.utc(
+        cursor.year,
+        cursor.month,
+        cursor.day,
+        endHour,
+      );
+
+      if (settings.workDays.contains(cursor.weekday)) {
+        if (cursor.isBefore(dayStart)) {
+          cursor = dayStart;
+        }
+
+        if (cursor.isBefore(dayEnd)) {
+          final available =
+              dayEnd.difference(cursor).inMinutes;
+
+          if (remaining <= available) {
+            return cursor
+                .add(Duration(minutes: remaining))
+                .subtract(offset)
+                .toUtc();
+          }
+
+          remaining -= available;
+        }
+      }
+
+      cursor = DateTime.utc(
+        cursor.year,
+        cursor.month,
+        cursor.day + 1,
+        startHour,
+      );
+    }
+
+    throw StateError(
+      'تعذر حساب موعد SLA بالإعدادات الحالية',
+    );
+  }
+
+  DateTime calculateResponseDueAt(
+    DateTime createdAt,
+    SlaSettings settings,
+  ) {
+    final minutes =
+        (settings.responseHours * 60).ceil();
+
+    return _addBusinessMinutes(
+      createdAt,
+      minutes,
+      settings,
+    );
+  }
+
+  DateTime calculateResolutionDueAt(
+    DateTime createdAt,
+    SlaSettings settings,
+  ) {
+    final minutes =
+        (settings.resolutionHours * 60).ceil();
+
+    return _addBusinessMinutes(
+      createdAt,
+      minutes,
+      settings,
+    );
+  }
+
+  DateTime? _readDate(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+
+    if (value is DateTime) {
+      return value;
+    }
+
+    return DateTime.tryParse(
+      value?.toString() ?? '',
+    );
+  }
+
+  // Create a new ticket with SLA deadlines.
   Future<void> add(Ticket ticket) async {
     final actor = await _currentActor();
-
     final uid = actor['id']!;
+
+    final settings = await loadSlaSettings();
+
+    final now = DateTime.now().toUtc();
+
+    final responseDue = calculateResponseDueAt(
+      now,
+      settings,
+    );
+
+    final resolutionDue = calculateResolutionDueAt(
+      now,
+      settings,
+    );
 
     await _db.collection('tickets').doc(ticket.id).set({
       ...ticket.toMap(),
       'requesterId': uid,
+      'createdAt': now.toIso8601String(),
+      'updatedAt': now.toIso8601String(),
+      'startedAt': null,
+      'resolvedAt': null,
+      'responseDueAt': responseDue.toIso8601String(),
+      'resolutionDueAt':
+          resolutionDue.toIso8601String(),
       ..._actionFields(actor, 'created'),
     });
   }
 
-  // Update ticket status.
+  // Update ticket status and record SLA milestones.
   Future<void> updateStatus(
     Ticket ticket,
     TicketStatus status, {
@@ -276,17 +570,66 @@ class TicketStore extends ChangeNotifier {
   }) async {
     final actor = await _currentActor();
 
-    final updates = <String, dynamic>{
-      'status': status.name,
-      'updatedAt': DateTime.now().toIso8601String(),
-      ..._actionFields(actor, 'statusChanged'),
-    };
+    final ref = _db.collection('tickets').doc(ticket.id);
 
-    if (technician != null) {
-      updates['technician'] = technician;
-    }
+    await _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(ref);
 
-    await _db.collection('tickets').doc(ticket.id).update(updates);
+      if (!snapshot.exists || snapshot.data() == null) {
+        throw StateError('التذكرة غير موجودة');
+      }
+
+      final data = snapshot.data()!;
+
+      final oldStatus = TicketStatus.values.firstWhere(
+        (value) => value.name == data['status'],
+        orElse: () => TicketStatus.open,
+      );
+
+      final now = DateTime.now().toUtc();
+      final nowText = now.toIso8601String();
+
+      final updates = <String, dynamic>{
+        'status': status.name,
+        'updatedAt': nowText,
+        ..._actionFields(actor, 'statusChanged'),
+      };
+
+      if (technician != null) {
+        updates['technician'] = technician;
+      }
+
+      final startedAt = _readDate(data['startedAt']);
+      final resolvedAt = _readDate(data['resolvedAt']);
+
+      // First transition into processing.
+      if (status == TicketStatus.inProgress &&
+          startedAt == null) {
+        updates['startedAt'] = nowText;
+      }
+
+      // First resolution timestamp.
+      if (status == TicketStatus.resolved &&
+          resolvedAt == null) {
+        updates['resolvedAt'] = nowText;
+      }
+
+      // Closing a ticket also records completion
+      // if no resolution timestamp exists.
+      if (status == TicketStatus.closed &&
+          resolvedAt == null) {
+        updates['resolvedAt'] = nowText;
+      }
+
+      // Keep original SLA milestone timestamps
+      // if a resolved ticket is reopened.
+      if (oldStatus == TicketStatus.resolved &&
+          status == TicketStatus.open) {
+        // No SLA timestamp is overwritten.
+      }
+
+      transaction.update(ref, updates);
+    });
   }
 
   // Assign technician.
@@ -297,7 +640,8 @@ class TicketStore extends ChangeNotifier {
   }) async {
     final actor = await _currentActor();
 
-    if (technicianId == null || technicianId.isEmpty) {
+    if (technicianId == null ||
+        technicianId.isEmpty) {
       throw StateError('يجب تحديد معرف الفني');
     }
 
@@ -313,7 +657,8 @@ class TicketStore extends ChangeNotifier {
       transaction.update(ref, {
         'technician': technician,
         'technicianId': technicianId,
-        'updatedAt': DateTime.now().toIso8601String(),
+        'updatedAt':
+            DateTime.now().toUtc().toIso8601String(),
         ..._actionFields(actor, 'technicianAssigned'),
       });
     });
@@ -343,7 +688,9 @@ class TicketStore extends ChangeNotifier {
         '${now.hour.toString().padLeft(2, '0')}:'
         '${now.minute.toString().padLeft(2, '0')}';
 
-    final actualName = actor['name'] ?? 'مستخدم غير معروف';
+    final actualName =
+        actor['name'] ?? 'مستخدم غير معروف';
+
     final actualRole = actor['role'] ?? '';
 
     final savedNote =
@@ -354,7 +701,8 @@ class TicketStore extends ChangeNotifier {
 
     await _db.collection('tickets').doc(ticket.id).update({
       'notes': FieldValue.arrayUnion([savedNote]),
-      'updatedAt': now.toIso8601String(),
+      'updatedAt':
+          DateTime.now().toUtc().toIso8601String(),
       ..._actionFields(actor, 'noteAdded'),
     });
   }
