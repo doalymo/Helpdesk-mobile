@@ -8,6 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ticket.dart';
 import '../models/app_user.dart';
 
+// =====================================
+// SLA SETTINGS
+// =====================================
+
 class SlaSettings {
   const SlaSettings({
     this.responseHours = 8,
@@ -25,8 +29,10 @@ class SlaSettings {
   final List<int> workDays;
   final int utcOffsetMinutes;
 
-  factory SlaSettings.fromMap(Map<String, dynamic> map) {
-    double positiveHours(dynamic value, double fallback) {
+  factory SlaSettings.fromMap(
+    Map<String, dynamic> map,
+  ) {
+    double hours(dynamic value, double fallback) {
       final parsed = value is num
           ? value.toDouble()
           : double.tryParse(value?.toString() ?? '');
@@ -46,7 +52,9 @@ class SlaSettings {
           ? value.toInt()
           : int.tryParse(value?.toString() ?? '');
 
-      if (parsed == null || parsed < 0 || parsed > 24) {
+      if (parsed == null ||
+          parsed < 0 ||
+          parsed > 24) {
         return fallback;
       }
 
@@ -57,6 +65,7 @@ class SlaSettings {
     final end = hour(map['workEndHour'], 17);
 
     final rawDays = map['workDays'];
+
     final days = rawDays is List
         ? rawDays
             .map((e) => int.tryParse(e.toString()))
@@ -71,11 +80,8 @@ class SlaSettings {
         : 180;
 
     return SlaSettings(
-      responseHours: positiveHours(
-        map['responseHours'],
-        8,
-      ),
-      resolutionHours: positiveHours(
+      responseHours: hours(map['responseHours'], 8),
+      resolutionHours: hours(
         map['resolutionHours'],
         16,
       ),
@@ -99,11 +105,18 @@ class SlaSettings {
       };
 }
 
+// =====================================
+// TICKET STORE
+// =====================================
+
 class TicketStore extends ChangeNotifier {
   static const _storageKey = 'helpdesk_tickets_v1';
 
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _db =
+      FirebaseFirestore.instance;
+
+  final FirebaseAuth _auth =
+      FirebaseAuth.instance;
 
   final List<Ticket> _tickets = [];
   final List<Ticket> _localBackup = [];
@@ -112,7 +125,8 @@ class TicketStore extends ChangeNotifier {
       StreamSubscription<
           QuerySnapshot<Map<String, dynamic>>>> _subscriptions = [];
 
-  final Map<String, Map<String, Ticket>> _queryResults = {};
+  final Map<String, Map<String, Ticket>>
+      _queryResults = {};
 
   int _generation = 0;
 
@@ -120,16 +134,26 @@ class TicketStore extends ChangeNotifier {
   bool isSyncing = false;
   String? syncError;
 
-  List<Ticket> get tickets => List.unmodifiable(_tickets);
-  List<Ticket> get localBackup => List.unmodifiable(_localBackup);
-
   SlaSettings _slaSettings = const SlaSettings();
 
   SlaSettings get slaSettings => _slaSettings;
 
+  List<Ticket> get tickets =>
+      List.unmodifiable(_tickets);
+
+  List<Ticket> get localBackup =>
+      List.unmodifiable(_localBackup);
+
+  // =====================================
+  // LOCAL BACKUP
+  // =====================================
+
   Future<void> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getStringList(_storageKey) ?? [];
+    final prefs =
+        await SharedPreferences.getInstance();
+
+    final raw =
+        prefs.getStringList(_storageKey) ?? [];
 
     _localBackup.clear();
 
@@ -145,6 +169,10 @@ class TicketStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  // =====================================
+  // SUBSCRIPTIONS
+  // =====================================
+
   Future<void> _cancelSubscriptions() async {
     final old = List<
         StreamSubscription<
@@ -158,6 +186,10 @@ class TicketStore extends ChangeNotifier {
       old.map((subscription) => subscription.cancel()),
     );
   }
+
+  // =====================================
+  // FIREBASE SYNCHRONIZATION
+  // =====================================
 
   Future<void> startSync() async {
     final signedIn = _auth.currentUser;
@@ -217,6 +249,14 @@ class TicketStore extends ChangeNotifier {
           queries['assigned'] = _db
               .collection('tickets')
               .where('technicianId', isEqualTo: uid);
+
+          // Tickets with tasks assigned to this user.
+          queries['taskAssigned'] = _db
+              .collection('tickets')
+              .where(
+                'taskAssigneeIds',
+                arrayContains: uid,
+              );
         }
       }
 
@@ -233,7 +273,9 @@ class TicketStore extends ChangeNotifier {
 
         final key = entry.key;
 
-        final subscription = entry.value.snapshots().listen(
+        final subscription = entry.value
+            .snapshots()
+            .listen(
           (snapshot) {
             if (generation != _generation) return;
 
@@ -247,7 +289,8 @@ class TicketStore extends ChangeNotifier {
                 });
               } catch (error) {
                 debugPrint(
-                  'Invalid remote ticket ${doc.id}: $error',
+                  'Invalid remote ticket '
+                  '${doc.id}: $error',
                 );
               }
             }
@@ -268,7 +311,9 @@ class TicketStore extends ChangeNotifier {
             if (generation != _generation) return;
 
             isSyncing = false;
-            syncError = 'فشلت مزامنة التذاكر: $error';
+            syncError =
+                'فشلت مزامنة التذاكر: $error';
+
             notifyListeners();
           },
         );
@@ -280,6 +325,7 @@ class TicketStore extends ChangeNotifier {
 
       isSyncing = false;
       syncError = 'تعذر بدء المزامنة: $error';
+
       notifyListeners();
     }
   }
@@ -314,6 +360,10 @@ class TicketStore extends ChangeNotifier {
 
     notifyListeners();
   }
+
+  // =====================================
+  // AUTHENTICATION
+  // =====================================
 
   String _requireUid() {
     final uid = _auth.currentUser?.uid;
@@ -365,7 +415,10 @@ class TicketStore extends ChangeNotifier {
     };
   }
 
-  // Load configurable SLA settings from Firestore.
+  // =====================================
+  // SLA SETTINGS
+  // =====================================
+
   Future<SlaSettings> loadSlaSettings() async {
     final snapshot =
         await _db.collection('settings').doc('sla').get();
@@ -381,7 +434,6 @@ class TicketStore extends ChangeNotifier {
     return _slaSettings;
   }
 
-  // Only Admin can update SLA settings.
   Future<void> updateSlaSettings(
     SlaSettings settings,
   ) async {
@@ -399,15 +451,15 @@ class TicketStore extends ChangeNotifier {
       profile.data()!,
     );
 
-    if (!user.isActive || user.role != UserRole.admin) {
+    if (!user.isActive ||
+        user.role != UserRole.admin) {
       throw StateError(
         'تعديل إعدادات SLA متاح للمدير فقط',
       );
     }
 
-    final validated = SlaSettings.fromMap(
-      settings.toMap(),
-    );
+    final validated =
+        SlaSettings.fromMap(settings.toMap());
 
     await _db.collection('settings').doc('sla').set({
       ...validated.toMap(),
@@ -419,39 +471,55 @@ class TicketStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Calculate a deadline using business hours only.
+  // =====================================
+  // BUSINESS TIME CALCULATIONS
+  // =====================================
+
+  DateTime _businessLocal(
+    DateTime date,
+    SlaSettings settings,
+  ) {
+    return date.toUtc().add(
+          Duration(
+            minutes: settings.utcOffsetMinutes,
+          ),
+        );
+  }
+
+  DateTime _businessUtc(
+    DateTime local,
+    SlaSettings settings,
+  ) {
+    return local
+        .subtract(
+          Duration(
+            minutes: settings.utcOffsetMinutes,
+          ),
+        )
+        .toUtc();
+  }
+
   DateTime _addBusinessMinutes(
     DateTime start,
     int minutes,
     SlaSettings settings,
   ) {
-    final offset = Duration(
-      minutes: settings.utcOffsetMinutes,
-    );
-
-    // UTC-based wall clock avoids dependence on device timezone.
-    var cursor = start.toUtc().add(offset);
+    var cursor = _businessLocal(start, settings);
     var remaining = minutes;
 
-    final startHour = settings.workStartHour;
-    final endHour = settings.workEndHour;
-
-    // Safety limit for unusually large SLA values.
-    for (var dayCount = 0;
-        dayCount < 10000;
-        dayCount++) {
+    for (var day = 0; day < 10000; day++) {
       final dayStart = DateTime.utc(
         cursor.year,
         cursor.month,
         cursor.day,
-        startHour,
+        settings.workStartHour,
       );
 
       final dayEnd = DateTime.utc(
         cursor.year,
         cursor.month,
         cursor.day,
-        endHour,
+        settings.workEndHour,
       );
 
       if (settings.workDays.contains(cursor.weekday)) {
@@ -464,10 +532,12 @@ class TicketStore extends ChangeNotifier {
               dayEnd.difference(cursor).inMinutes;
 
           if (remaining <= available) {
-            return cursor
-                .add(Duration(minutes: remaining))
-                .subtract(offset)
-                .toUtc();
+            return _businessUtc(
+              cursor.add(
+                Duration(minutes: remaining),
+              ),
+              settings,
+            );
           }
 
           remaining -= available;
@@ -478,25 +548,95 @@ class TicketStore extends ChangeNotifier {
         cursor.year,
         cursor.month,
         cursor.day + 1,
-        startHour,
+        settings.workStartHour,
       );
     }
 
-    throw StateError(
-      'تعذر حساب موعد SLA بالإعدادات الحالية',
+    throw StateError('تعذر حساب موعد SLA');
+  }
+
+  // Count only minutes inside official working hours.
+  int _businessMinutesBetween(
+    DateTime start,
+    DateTime end,
+    SlaSettings settings,
+  ) {
+    if (!end.isAfter(start)) return 0;
+
+    final localStart = _businessLocal(
+      start,
+      settings,
     );
+
+    final localEnd = _businessLocal(
+      end,
+      settings,
+    );
+
+    var total = 0;
+
+    var day = DateTime.utc(
+      localStart.year,
+      localStart.month,
+      localStart.day,
+    );
+
+    final lastDay = DateTime.utc(
+      localEnd.year,
+      localEnd.month,
+      localEnd.day,
+    );
+
+    while (!day.isAfter(lastDay)) {
+      if (settings.workDays.contains(day.weekday)) {
+        final workStart = DateTime.utc(
+          day.year,
+          day.month,
+          day.day,
+          settings.workStartHour,
+        );
+
+        final workEnd = DateTime.utc(
+          day.year,
+          day.month,
+          day.day,
+          settings.workEndHour,
+        );
+
+        final intervalStart =
+            localStart.isAfter(workStart)
+                ? localStart
+                : workStart;
+
+        final intervalEnd =
+            localEnd.isBefore(workEnd)
+                ? localEnd
+                : workEnd;
+
+        if (intervalEnd.isAfter(intervalStart)) {
+          total += intervalEnd
+              .difference(intervalStart)
+              .inMinutes;
+        }
+      }
+
+      day = DateTime.utc(
+        day.year,
+        day.month,
+        day.day + 1,
+      );
+    }
+
+    return total;
   }
 
   DateTime calculateResponseDueAt(
     DateTime createdAt,
     SlaSettings settings,
   ) {
-    final minutes =
-        (settings.responseHours * 60).ceil();
-
     return _addBusinessMinutes(
       createdAt,
-      minutes,
+      (settings.responseHours * 60).ceil(),
       settings,
     );
   }
@@ -505,12 +645,9 @@ class TicketStore extends ChangeNotifier {
     DateTime createdAt,
     SlaSettings settings,
   ) {
-    final minutes =
-        (settings.resolutionHours * 60).ceil();
-
     return _addBusinessMinutes(
       createdAt,
-      minutes,
+      (settings.resolutionHours * 60).ceil(),
       settings,
     );
   }
@@ -529,9 +666,25 @@ class TicketStore extends ChangeNotifier {
     );
   }
 
-  // Create a new ticket with SLA deadlines.
+  bool _isPending(TicketStatus status) {
+    return status == TicketStatus.pendingUser ||
+        status == TicketStatus.pendingVendor;
+  }
+
+  TicketStatus _readStatus(dynamic value) {
+    return TicketStatus.values.firstWhere(
+      (status) => status.name == value,
+      orElse: () => TicketStatus.open,
+    );
+  }
+
+  // =====================================
+  // CREATE TICKET
+  // =====================================
+
   Future<void> add(Ticket ticket) async {
     final actor = await _currentActor();
+
     final uid = actor['id']!;
 
     final settings = await loadSlaSettings();
@@ -558,11 +711,22 @@ class TicketStore extends ChangeNotifier {
       'responseDueAt': responseDue.toIso8601String(),
       'resolutionDueAt':
           resolutionDue.toIso8601String(),
+
+      // SLA pause information.
+      'slaPausedAt': null,
+      'slaTotalPausedMinutes': 0,
+
+      // Task access.
+      'taskAssigneeIds': <String>[],
+
       ..._actionFields(actor, 'created'),
     });
   }
 
-  // Update ticket status and record SLA milestones.
+  // =====================================
+  // UPDATE TICKET STATUS
+  // =====================================
+
   Future<void> updateStatus(
     Ticket ticket,
     TicketStatus status, {
@@ -570,69 +734,145 @@ class TicketStore extends ChangeNotifier {
   }) async {
     final actor = await _currentActor();
 
-    final ref = _db.collection('tickets').doc(ticket.id);
+    final ref =
+        _db.collection('tickets').doc(ticket.id);
 
-    await _db.runTransaction((transaction) async {
-      final snapshot = await transaction.get(ref);
+    // Load settings before entering the transaction.
+    final settings = await loadSlaSettings();
 
-      if (!snapshot.exists || snapshot.data() == null) {
-        throw StateError('التذكرة غير موجودة');
-      }
+    await _db.runTransaction(
+      (transaction) async {
+        final snapshot = await transaction.get(ref);
 
-      final data = snapshot.data()!;
+        if (!snapshot.exists ||
+            snapshot.data() == null) {
+          throw StateError('التذكرة غير موجودة');
+        }
 
-      final oldStatus = TicketStatus.values.firstWhere(
-        (value) => value.name == data['status'],
-        orElse: () => TicketStatus.open,
-      );
+        final data = snapshot.data()!;
 
-      final now = DateTime.now().toUtc();
-      final nowText = now.toIso8601String();
+        final oldStatus = _readStatus(data['status']);
 
-      final updates = <String, dynamic>{
-        'status': status.name,
-        'updatedAt': nowText,
-        ..._actionFields(actor, 'statusChanged'),
-      };
+        final wasPending = _isPending(oldStatus);
+        final willBePending = _isPending(status);
 
-      if (technician != null) {
-        updates['technician'] = technician;
-      }
+        final now = DateTime.now().toUtc();
+        final nowText = now.toIso8601String();
 
-      final startedAt = _readDate(data['startedAt']);
-      final resolvedAt = _readDate(data['resolvedAt']);
+        final updates = <String, dynamic>{
+          'status': status.name,
+          'updatedAt': nowText,
+          ..._actionFields(actor, 'statusChanged'),
+        };
 
-      // First transition into processing.
-      if (status == TicketStatus.inProgress &&
-          startedAt == null) {
-        updates['startedAt'] = nowText;
-      }
+        if (technician != null) {
+          updates['technician'] = technician;
+        }
 
-      // First resolution timestamp.
-      if (status == TicketStatus.resolved &&
-          resolvedAt == null) {
-        updates['resolvedAt'] = nowText;
-      }
+        final startedAt = _readDate(data['startedAt']);
+        final resolvedAt = _readDate(data['resolvedAt']);
 
-      // Closing a ticket also records completion
-      // if no resolution timestamp exists.
-      if (status == TicketStatus.closed &&
-          resolvedAt == null) {
-        updates['resolvedAt'] = nowText;
-      }
+        // =================================
+        // ENTER PENDING
+        // =================================
 
-      // Keep original SLA milestone timestamps
-      // if a resolved ticket is reopened.
-      if (oldStatus == TicketStatus.resolved &&
-          status == TicketStatus.open) {
-        // No SLA timestamp is overwritten.
-      }
+        if (!wasPending && willBePending) {
+          updates['slaPausedAt'] = nowText;
+        }
 
-      transaction.update(ref, updates);
-    });
+        // =================================
+        // LEAVE PENDING
+        // =================================
+
+        if (wasPending && !willBePending) {
+          final pausedAt =
+              _readDate(data['slaPausedAt']);
+
+          if (pausedAt != null) {
+            final pausedMinutes =
+                _businessMinutesBetween(
+              pausedAt,
+              now,
+              settings,
+            );
+
+            final oldTotal =
+                data['slaTotalPausedMinutes'] is num
+                    ? (data['slaTotalPausedMinutes'] as num)
+                        .toInt()
+                    : 0;
+
+            updates['slaTotalPausedMinutes'] =
+                oldTotal + pausedMinutes;
+
+            updates['slaPausedAt'] = null;
+
+            // Shift response deadline only
+            // when response is not yet recorded
+            // and it was not already overdue
+            // before entering pending.
+            final responseDue =
+                _readDate(data['responseDueAt']);
+
+            if (startedAt == null &&
+                responseDue != null &&
+                !responseDue.isBefore(pausedAt)) {
+              updates['responseDueAt'] =
+                  _addBusinessMinutes(
+                responseDue,
+                pausedMinutes,
+                settings,
+              ).toIso8601String();
+            }
+
+            // Shift resolution deadline only
+            // if it was not already breached.
+            final resolutionDue =
+                _readDate(data['resolutionDueAt']);
+
+            if (resolvedAt == null &&
+                resolutionDue != null &&
+                !resolutionDue.isBefore(pausedAt)) {
+              updates['resolutionDueAt'] =
+                  _addBusinessMinutes(
+                resolutionDue,
+                pausedMinutes,
+                settings,
+              ).toIso8601String();
+            }
+          } else {
+            updates['slaPausedAt'] = null;
+          }
+        }
+
+        // =================================
+        // FIRST RESPONSE
+        // =================================
+
+        if (status == TicketStatus.inProgress &&
+            startedAt == null) {
+          updates['startedAt'] = nowText;
+        }
+
+        // =================================
+        // RESOLUTION
+        // =================================
+
+        if ((status == TicketStatus.resolved ||
+                status == TicketStatus.closed) &&
+            resolvedAt == null) {
+          updates['resolvedAt'] = nowText;
+        }
+
+        transaction.update(ref, updates);
+      },
+    );
   }
 
-  // Assign technician.
+  // =====================================
+  // ASSIGN TECHNICIAN
+  // =====================================
+
   Future<void> assignTechnician(
     Ticket ticket,
     String technician, {
@@ -645,26 +885,32 @@ class TicketStore extends ChangeNotifier {
       throw StateError('يجب تحديد معرف الفني');
     }
 
-    final ref = _db.collection('tickets').doc(ticket.id);
+    final ref =
+        _db.collection('tickets').doc(ticket.id);
 
-    await _db.runTransaction((transaction) async {
-      final snapshot = await transaction.get(ref);
+    await _db.runTransaction(
+      (transaction) async {
+        final snapshot = await transaction.get(ref);
 
-      if (!snapshot.exists) {
-        throw StateError('التذكرة غير موجودة');
-      }
+        if (!snapshot.exists) {
+          throw StateError('التذكرة غير موجودة');
+        }
 
-      transaction.update(ref, {
-        'technician': technician,
-        'technicianId': technicianId,
-        'updatedAt':
-            DateTime.now().toUtc().toIso8601String(),
-        ..._actionFields(actor, 'technicianAssigned'),
-      });
-    });
+        transaction.update(ref, {
+          'technician': technician,
+          'technicianId': technicianId,
+          'updatedAt':
+              DateTime.now().toUtc().toIso8601String(),
+          ..._actionFields(actor, 'technicianAssigned'),
+        });
+      },
+    );
   }
 
-  // Add a note.
+  // =====================================
+  // ADD NOTE
+  // =====================================
+
   Future<void> addNote(
     Ticket ticket,
     String note, {
@@ -701,23 +947,37 @@ class TicketStore extends ChangeNotifier {
 
     await _db.collection('tickets').doc(ticket.id).update({
       'notes': FieldValue.arrayUnion([savedNote]),
-      'updatedAt':
-          DateTime.now().toUtc().toIso8601String(),
+      'updatedAt': now.toIso8601String(),
       ..._actionFields(actor, 'noteAdded'),
     });
   }
 
+  // =====================================
+  // DELETE TICKET
+  // =====================================
+
   Future<void> delete(Ticket ticket) async {
     _requireUid();
 
-    await _db.collection('tickets').doc(ticket.id).delete();
+    await _db
+        .collection('tickets')
+        .doc(ticket.id)
+        .delete();
   }
+
+  // =====================================
+  // RESET DEMO
+  // =====================================
 
   Future<void> resetDemo() async {
     throw UnsupportedError(
       'إعادة البيانات التجريبية معطلة',
     );
   }
+
+  // =====================================
+  // DISPOSE
+  // =====================================
 
   @override
   void dispose() {
