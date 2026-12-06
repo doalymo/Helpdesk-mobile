@@ -15,7 +15,8 @@ class TicketCard extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<TicketCard> createState() => _TicketCardState();
+  State<TicketCard> createState() =>
+      _TicketCardState();
 }
 
 class _TicketCardState extends State<TicketCard> {
@@ -25,7 +26,7 @@ class _TicketCardState extends State<TicketCard> {
   void initState() {
     super.initState();
 
-    // Refresh SLA indicators automatically.
+    // Refresh SLA indicators every 30 seconds.
     _slaTimer = Timer.periodic(
       const Duration(seconds: 30),
       (_) {
@@ -42,6 +43,10 @@ class _TicketCardState extends State<TicketCard> {
     super.dispose();
   }
 
+  // =====================================
+  // STATUS COLORS
+  // =====================================
+
   Color _statusColor() {
     switch (widget.ticket.status) {
       case TicketStatus.open:
@@ -49,6 +54,12 @@ class _TicketCardState extends State<TicketCard> {
 
       case TicketStatus.inProgress:
         return Colors.blue;
+
+      case TicketStatus.pendingUser:
+        return Colors.deepOrange;
+
+      case TicketStatus.pendingVendor:
+        return Colors.purple;
 
       case TicketStatus.resolved:
         return Colors.green;
@@ -58,20 +69,48 @@ class _TicketCardState extends State<TicketCard> {
     }
   }
 
+  // =====================================
+  // PENDING STATUS LABEL
+  // =====================================
+
+  String _pendingLabel(Ticket ticket) {
+    switch (ticket.status) {
+      case TicketStatus.pendingUser:
+        return 'في الانتظار مع المستخدم';
+
+      case TicketStatus.pendingVendor:
+        return 'في الانتظار مع المورّد';
+
+      default:
+        return '';
+    }
+  }
+
+  // =====================================
+  // MAIN CARD
+  // =====================================
+
   @override
   Widget build(BuildContext context) {
     final ticket = widget.ticket;
 
-    final responseOverdue = ticket.isResponseOverdue;
+    final responseOverdue =
+        ticket.isResponseOverdue;
 
-    final resolutionOverdue = ticket.isResolutionOverdue;
+    final resolutionOverdue =
+        ticket.isResolutionOverdue;
+
+    final isPaused = ticket.isSlaPaused;
 
     final statusColor = _statusColor();
 
-    // Entire card becomes red when resolution SLA is breached.
+    // Resolution SLA breach has priority
+    // over the pending status color.
     final cardColor = resolutionOverdue
         ? const Color(0xFFFFCDD2)
-        : null;
+        : isPaused
+            ? statusColor.withValues(alpha: 0.10)
+            : null;
 
     final textColor = resolutionOverdue
         ? const Color(0xFF7F0000)
@@ -79,7 +118,9 @@ class _TicketCardState extends State<TicketCard> {
 
     final secondaryTextColor = resolutionOverdue
         ? const Color(0xFF8B1E1E)
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+        : Theme.of(context)
+            .colorScheme
+            .onSurfaceVariant;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -90,12 +131,18 @@ class _TicketCardState extends State<TicketCard> {
 
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
+
         side: resolutionOverdue
             ? const BorderSide(
                 color: Colors.red,
                 width: 2,
               )
-            : BorderSide.none,
+            : isPaused
+                ? BorderSide(
+                    color: statusColor,
+                    width: 1.5,
+                  )
+                : BorderSide.none,
       ),
 
       child: InkWell(
@@ -107,17 +154,23 @@ class _TicketCardState extends State<TicketCard> {
           padding: const EdgeInsets.all(16),
 
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment:
+                CrossAxisAlignment.start,
 
             children: [
-              // Ticket subject and status
+              // =================================
+              // SUBJECT AND STATUS
+              // =================================
+
               Row(
                 children: [
+                  // SLA response breach flag
                   if (responseOverdue)
                     const Padding(
                       padding: EdgeInsets.only(right: 8),
                       child: Tooltip(
-                        message: 'تجاوز وقت بدء المعالجة',
+                        message:
+                            'تجاوز وقت بدء المعالجة',
                         child: Icon(
                           Icons.flag,
                           color: Colors.red,
@@ -129,6 +182,7 @@ class _TicketCardState extends State<TicketCard> {
                   Expanded(
                     child: Text(
                       ticket.subject,
+
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
@@ -140,7 +194,8 @@ class _TicketCardState extends State<TicketCard> {
                   const SizedBox(width: 8),
 
                   Container(
-                    padding: const EdgeInsets.symmetric(
+                    padding:
+                        const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 5,
                     ),
@@ -174,7 +229,10 @@ class _TicketCardState extends State<TicketCard> {
 
               const SizedBox(height: 8),
 
-              // Ticket number and category
+              // =================================
+              // TICKET ID AND CATEGORY
+              // =================================
+
               Text(
                 '${ticket.id}  •  ${ticket.category}',
 
@@ -185,7 +243,10 @@ class _TicketCardState extends State<TicketCard> {
 
               const SizedBox(height: 8),
 
-              // Requester and priority
+              // =================================
+              // REQUESTER AND PRIORITY
+              // =================================
+
               Row(
                 children: [
                   Icon(
@@ -215,7 +276,9 @@ class _TicketCardState extends State<TicketCard> {
                   const SizedBox(width: 4),
 
                   Text(
-                    priorityArabic(ticket.priority),
+                    priorityArabic(
+                      ticket.priority,
+                    ),
 
                     style: TextStyle(
                       color: textColor,
@@ -224,7 +287,80 @@ class _TicketCardState extends State<TicketCard> {
                 ],
               ),
 
-              // Response SLA warning
+              // =================================
+              // SLA PAUSED INDICATOR
+              // =================================
+
+              if (isPaused) ...[
+                const SizedBox(height: 12),
+
+                Container(
+                  width: double.infinity,
+
+                  padding:
+                      const EdgeInsets.all(10),
+
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(
+                      alpha: 0.12,
+                    ),
+
+                    borderRadius:
+                        BorderRadius.circular(8),
+
+                    border: Border.all(
+                      color: statusColor,
+                    ),
+                  ),
+
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.pause_circle_outline,
+                        color: statusColor,
+                        size: 22,
+                      ),
+
+                      const SizedBox(width: 8),
+
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment:
+                              CrossAxisAlignment.start,
+
+                          children: [
+                            Text(
+                              _pendingLabel(ticket),
+
+                              style: TextStyle(
+                                color: statusColor,
+                                fontWeight:
+                                    FontWeight.bold,
+                              ),
+                            ),
+
+                            const SizedBox(height: 3),
+
+                            Text(
+                              '⏸️ عدادا SLA متوقفان مؤقتًا',
+
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              // =================================
+              // RESPONSE SLA WARNING
+              // =================================
+
               if (responseOverdue &&
                   !resolutionOverdue) ...[
                 const SizedBox(height: 12),
@@ -232,7 +368,8 @@ class _TicketCardState extends State<TicketCard> {
                 Container(
                   width: double.infinity,
 
-                  padding: const EdgeInsets.all(10),
+                  padding:
+                      const EdgeInsets.all(10),
 
                   decoration: BoxDecoration(
                     color: Colors.red.shade50,
@@ -261,7 +398,8 @@ class _TicketCardState extends State<TicketCard> {
 
                           style: TextStyle(
                             color: Colors.red,
-                            fontWeight: FontWeight.bold,
+                            fontWeight:
+                                FontWeight.bold,
                           ),
                         ),
                       ),
@@ -270,14 +408,18 @@ class _TicketCardState extends State<TicketCard> {
                 ),
               ],
 
-              // Resolution SLA warning
+              // =================================
+              // RESOLUTION SLA WARNING
+              // =================================
+
               if (resolutionOverdue) ...[
                 const SizedBox(height: 12),
 
                 Container(
                   width: double.infinity,
 
-                  padding: const EdgeInsets.all(12),
+                  padding:
+                      const EdgeInsets.all(12),
 
                   decoration: BoxDecoration(
                     color: Colors.red.shade700,
@@ -304,7 +446,8 @@ class _TicketCardState extends State<TicketCard> {
 
                           style: const TextStyle(
                             color: Colors.white,
-                            fontWeight: FontWeight.bold,
+                            fontWeight:
+                                FontWeight.bold,
                             fontSize: 13,
                           ),
                         ),
