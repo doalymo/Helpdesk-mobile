@@ -35,6 +35,12 @@ class Ticket {
     this.lastActionById = '',
     this.lastActionByName = '',
     this.lastActionByRole = '',
+
+    // SLA
+    this.startedAt,
+    this.resolvedAt,
+    this.responseDueAt,
+    this.resolutionDueAt,
   });
 
   final String id;
@@ -48,6 +54,7 @@ class Ticket {
   final TicketPriority priority;
 
   TicketStatus status;
+
   DateTime createdAt;
   DateTime updatedAt;
 
@@ -56,20 +63,64 @@ class Ticket {
 
   List<String> notes;
 
-  // Last activity information
+  // Notification activity information
   String lastActionType;
   String lastActionById;
   String lastActionByName;
   String lastActionByRole;
 
+  // SLA information
+  DateTime? startedAt;
+  DateTime? resolvedAt;
+  DateTime? responseDueAt;
+  DateTime? resolutionDueAt;
+
+  // Technician assignment
   bool isAssignedTo(String uid) =>
       technicianId.isNotEmpty &&
       technicianId == uid;
 
+  // Ticket requester
   bool isRequestedBy(String uid) =>
       requesterId.isNotEmpty &&
       requesterId == uid;
 
+  // SLA response overdue
+  bool get isResponseOverdue {
+    if (responseDueAt == null) {
+      return false;
+    }
+
+    if (startedAt != null) {
+      return startedAt!.isAfter(responseDueAt!);
+    }
+
+    if (status != TicketStatus.open) {
+      return false;
+    }
+
+    return DateTime.now().isAfter(responseDueAt!);
+  }
+
+  // SLA resolution overdue
+  bool get isResolutionOverdue {
+    if (resolutionDueAt == null) {
+      return false;
+    }
+
+    if (resolvedAt != null) {
+      return resolvedAt!.isAfter(resolutionDueAt!);
+    }
+
+    if (status == TicketStatus.resolved ||
+        status == TicketStatus.closed) {
+      return false;
+    }
+
+    return DateTime.now().isAfter(resolutionDueAt!);
+  }
+
+  // Convert ticket to map
   Map<String, dynamic> toMap() => {
         'id': id,
         'requesterId': requesterId,
@@ -87,30 +138,46 @@ class Ticket {
         'technicianId': technicianId,
         'notes': notes,
 
-        // Notification activity information
+        // Notification information
         'lastActionType': lastActionType,
         'lastActionById': lastActionById,
         'lastActionByName': lastActionByName,
         'lastActionByRole': lastActionByRole,
+
+        // SLA information
+        'startedAt': startedAt?.toIso8601String(),
+        'resolvedAt': resolvedAt?.toIso8601String(),
+        'responseDueAt':
+            responseDueAt?.toIso8601String(),
+        'resolutionDueAt':
+            resolutionDueAt?.toIso8601String(),
       };
 
+  // Convert map to ticket
   factory Ticket.fromMap(
     Map<String, dynamic> map,
   ) {
     return Ticket(
       id: map['id']?.toString() ?? '',
+
       requesterId:
           map['requesterId']?.toString() ?? '',
+
       requesterName:
           map['requesterName']?.toString() ?? '',
+
       employeeId:
           map['employeeId']?.toString() ?? '',
+
       department:
           map['department']?.toString() ?? '',
+
       category:
           map['category']?.toString() ?? '',
+
       subject:
           map['subject']?.toString() ?? '',
+
       description:
           map['description']?.toString() ?? '',
 
@@ -144,7 +211,7 @@ class Ticket {
         map['notes'] ?? [],
       ),
 
-      // Compatible with old tickets
+      // Notification information
       lastActionType:
           map['lastActionType']?.toString() ?? '',
 
@@ -156,6 +223,23 @@ class Ticket {
 
       lastActionByRole:
           map['lastActionByRole']?.toString() ?? '',
+
+      // SLA information
+      startedAt: DateTime.tryParse(
+        map['startedAt']?.toString() ?? '',
+      ),
+
+      resolvedAt: DateTime.tryParse(
+        map['resolvedAt']?.toString() ?? '',
+      ),
+
+      responseDueAt: DateTime.tryParse(
+        map['responseDueAt']?.toString() ?? '',
+      ),
+
+      resolutionDueAt: DateTime.tryParse(
+        map['resolutionDueAt']?.toString() ?? '',
+      ),
     );
   }
 
@@ -167,6 +251,7 @@ class Ticket {
       );
 }
 
+// Arabic ticket status
 String statusArabic(TicketStatus value) {
   switch (value) {
     case TicketStatus.open:
@@ -183,6 +268,7 @@ String statusArabic(TicketStatus value) {
   }
 }
 
+// Arabic ticket priority
 String priorityArabic(TicketPriority value) {
   switch (value) {
     case TicketPriority.low:
