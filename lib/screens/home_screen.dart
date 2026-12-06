@@ -13,6 +13,7 @@ import 'create_ticket_screen.dart';
 import 'ticket_details_screen.dart';
 import 'user_management_screen.dart';
 import 'assets_screen.dart';
+import 'sla_management_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -150,6 +151,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // Open SLA Management for Admin only.
+  void _openSlaManagement() {
+    final user = widget.auth.currentUser;
+
+    if (user == null ||
+        !user.isActive ||
+        user.role != UserRole.admin) {
+      return;
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SlaManagementScreen(
+          store: widget.store,
+          auth: widget.auth,
+        ),
+      ),
+    );
+  }
+
   Widget _notificationButton() {
     return ListenableBuilder(
       listenable: notifications,
@@ -187,6 +209,8 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
+    final isAdmin = user.role == UserRole.admin;
+
     final accessible = widget.store.tickets.where(
       (ticket) {
         if (user.role == UserRole.admin ||
@@ -210,9 +234,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return (filter == null ||
                 ticket.status == filter) &&
             (search.isEmpty ||
-                ticket.id
-                    .toLowerCase()
-                    .contains(search) ||
+                ticket.id.toLowerCase().contains(search) ||
                 ticket.subject
                     .toLowerCase()
                     .contains(search) ||
@@ -268,14 +290,23 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) =>
-                      UserManagementScreen(
+                  builder: (_) => UserManagementScreen(
                     auth: widget.auth,
                   ),
                 ),
               ),
               icon: const Icon(
                 Icons.manage_accounts_outlined,
+              ),
+            ),
+
+          // SLA Management button for Admin.
+          if (isAdmin)
+            IconButton(
+              tooltip: 'SLA Management',
+              onPressed: _openSlaManagement,
+              icon: const Icon(
+                Icons.timer_outlined,
               ),
             ),
 
@@ -289,9 +320,23 @@ class _HomeScreenState extends State<HomeScreen> {
                       ? 'en'
                       : 'ar',
                 );
+              } else if (value == 'sla') {
+                _openSlaManagement();
               }
             },
             itemBuilder: (_) => [
+              if (isAdmin)
+                const PopupMenuItem(
+                  value: 'sla',
+                  child: Row(
+                    children: [
+                      Icon(Icons.timer_outlined),
+                      SizedBox(width: 10),
+                      Text('SLA Management'),
+                    ],
+                  ),
+                ),
+
               PopupMenuItem(
                 value: 'lang',
                 child: Text(
@@ -300,6 +345,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       : 'العربية',
                 ),
               ),
+
               PopupMenuItem(
                 value: 'logout',
                 child: Text(l.t('logout')),
@@ -367,8 +413,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       .length,
                   Colors.green,
                   () => setState(
-                    () =>
-                        filter = TicketStatus.resolved,
+                    () => filter = TicketStatus.resolved,
                   ),
                 ),
 
