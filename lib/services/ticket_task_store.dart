@@ -24,10 +24,12 @@ class TicketTaskStore extends ChangeNotifier {
 
   int _generation = 0;
 
-  String? _ticketId;
-
   List<TicketTask> get tasks =>
       List.unmodifiable(_tasks);
+
+  // =====================================
+  // Authentication
+  // =====================================
 
   String _requireUid() {
     final uid = _auth.currentUser?.uid;
@@ -41,16 +43,29 @@ class TicketTaskStore extends ChangeNotifier {
     return uid;
   }
 
-  CollectionReference<Map<String, dynamic>> _taskRef(
+  // =====================================
+  // Firebase References
+  // =====================================
+
+  DocumentReference<Map<String, dynamic>> _ticketRef(
     String ticketId,
   ) {
     return _db
         .collection('tickets')
-        .doc(ticketId)
+        .doc(ticketId);
+  }
+
+  CollectionReference<Map<String, dynamic>> _taskRef(
+    String ticketId,
+  ) {
+    return _ticketRef(ticketId)
         .collection('tasks');
   }
 
-  // Get the actual signed-in user information.
+  // =====================================
+  // Current Actor
+  // =====================================
+
   Future<Map<String, String>> _currentActor() async {
     final uid = _requireUid();
 
@@ -85,7 +100,10 @@ class TicketTaskStore extends ChangeNotifier {
     };
   }
 
-  // Activity information for notifications.
+  // =====================================
+  // Activity Fields
+  // =====================================
+
   Map<String, dynamic> _actionFields(
     Map<String, String> actor,
     String action,
@@ -101,7 +119,7 @@ class TicketTaskStore extends ChangeNotifier {
   }
 
   // =====================================
-  // Start Firebase synchronization
+  // Start Task Synchronization
   // =====================================
 
   Future<void> startSync(String ticketId) async {
@@ -110,13 +128,12 @@ class TicketTaskStore extends ChangeNotifier {
     final generation = ++_generation;
 
     await _subscription?.cancel();
+
     _subscription = null;
 
     if (generation != _generation) {
       return;
     }
-
-    _ticketId = ticketId;
 
     _tasks.clear();
 
@@ -198,7 +215,12 @@ class TicketTaskStore extends ChangeNotifier {
     final uid = actor['id']!;
 
     final cleanTitle = title.trim();
-    final cleanDescription = description.trim();
+
+    final cleanDescription =
+        description.trim();
+
+    final cleanAssignedId =
+        assignedToId.trim();
 
     if (cleanTitle.isEmpty) {
       throw StateError(
@@ -218,39 +240,64 @@ class TicketTaskStore extends ChangeNotifier {
       );
     }
 
-    if (assignedToId.trim().isEmpty) {
+    if (cleanAssignedId.isEmpty) {
       throw StateError(
         'يجب تحديد المسؤول عن المهمة',
       );
     }
 
-    final ref = _taskRef(ticketId).doc();
+    final ticketReference =
+        _ticketRef(ticketId);
+
+    final taskReference =
+        _taskRef(ticketId).doc();
 
     final now = DateTime.now().toUtc();
 
     final task = TicketTask(
-      id: ref.id,
+      id: taskReference.id,
       ticketId: ticketId,
       title: cleanTitle,
       description: cleanDescription,
-      assignedToId: assignedToId,
+      assignedToId: cleanAssignedId,
       assignedToName: assignedToName,
       status: TaskStatus.pending,
       createdAt: now,
       completedAt: null,
       createdById: uid,
-      createdByName: actor['name'] ?? createdByName,
+      createdByName:
+          actor['name'] ?? createdByName,
     );
 
-    await ref.set({
-      ...task.toMap(),
+    // Save task and update ticket access
+    // in one atomic batch.
 
-      ..._actionFields(
-        actor,
-        'taskCreated',
-        now,
-      ),
-    });
+    final batch = _db.batch();
+
+    batch.set(
+      taskReference,
+      {
+        ...task.toMap(),
+
+        ..._actionFields(
+          actor,
+          'taskCreated',
+          now,
+        ),
+      },
+    );
+
+    batch.update(
+      ticketReference,
+      {
+        'taskAssigneeIds':
+            FieldValue.arrayUnion([
+          cleanAssignedId,
+        ]),
+      },
+    );
+
+    await batch.commit();
   }
 
   // =====================================
@@ -262,8 +309,6 @@ class TicketTaskStore extends ChangeNotifier {
     TaskStatus status,
   ) async {
     final actor = await _currentActor();
-
-    final now = DateTime.now().toUtc();
 
     final ref = _taskRef(task.ticketId)
         .doc(task.id);
@@ -289,24 +334,30 @@ class TicketTaskStore extends ChangeNotifier {
           return;
         }
 
-        final action = status == TaskStatus.completed
-            ? 'taskCompleted'
-            : 'taskStatusChanged';
+        final now = DateTime.now().toUtc();
 
-        transaction.update(ref, {
-          'status': status.name,
+        final action =
+            status == TaskStatus.completed
+                ? 'taskCompleted'
+                : 'taskStatusChanged';
 
-          'completedAt':
-              status == TaskStatus.completed
-                  ? now.toIso8601String()
-                  : null,
+        transaction.update(
+          ref,
+          {
+            'status': status.name,
 
-          ..._actionFields(
-            actor,
-            action,
-            now,
-          ),
-        });
+            'completedAt':
+                status == TaskStatus.completed
+                    ? now.toIso8601String()
+                    : null,
+
+            ..._actionFields(
+              actor,
+              action,
+              now,
+            ),
+          },
+        );
       },
     );
   }
@@ -320,22 +371,59 @@ class TicketTaskStore extends ChangeNotifier {
   ) async {
     await _currentActor();
 
-    await _taskRef(task.ticketId)
-        .doc(task.id)
-        .delete();
+    final ticketReference =
+        _ticketRef(task.ticketId);
+
+    final taskReference =
+        _taskRef(task.ticketId).doc(task.id);
+
+    // Find other tasks assigned to the
+    // same technician.
+
+    final otherTasks = await _taskRef(task.ticketId)
+        .where(
+          'assignedToId',
+          isEqualTo: task.assignedToId,
+        )
+        .get();
+
+    final hasOtherTasks =
+        otherTasks.docs.any(
+      (doc) => doc.id != task.id,
+    );
+
+    final batch = _db.batch();
+
+    batch.delete(taskReference);
+
+    // Remove technician access only when
+    // no other task is assigned to them.
+
+    if (!hasOtherTasks) {
+      batch.update(
+        ticketReference,
+        {
+          'taskAssigneeIds':
+              FieldValue.arrayRemove([
+            task.assignedToId,
+          ]),
+        },
+      );
+    }
+
+    await batch.commit();
   }
 
   // =====================================
-  // Stop synchronization
+  // Stop Synchronization
   // =====================================
 
   Future<void> stopSync() async {
     ++_generation;
 
     await _subscription?.cancel();
-    _subscription = null;
 
-    _ticketId = null;
+    _subscription = null;
 
     _tasks.clear();
 
@@ -344,6 +432,10 @@ class TicketTaskStore extends ChangeNotifier {
 
     notifyListeners();
   }
+
+  // =====================================
+  // Dispose
+  // =====================================
 
   @override
   void dispose() {
