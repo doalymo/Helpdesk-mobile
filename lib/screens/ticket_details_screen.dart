@@ -30,15 +30,21 @@ class _TicketDetailsScreenState
   final TextEditingController _note =
       TextEditingController();
 
-  final TicketTaskStore _taskStore = TicketTaskStore();
+  final TicketTaskStore _taskStore =
+      TicketTaskStore();
 
   bool _savingNote = false;
   bool _savingStatus = false;
   bool _savingTechnician = false;
   bool _deleting = false;
+  bool _creatingTask = false;
 
   String? _updatingTaskId;
   String? _deletingTaskId;
+
+  // =====================================
+  // CURRENT TICKET
+  // =====================================
 
   Ticket get ticket {
     for (final item in widget.store.tickets) {
@@ -52,21 +58,9 @@ class _TicketDetailsScreenState
 
   AppUser? get me => widget.auth.currentUser;
 
-  bool get canHandle {
-    final user = me;
-
-    if (user == null || !user.isActive) {
-      return false;
-    }
-
-    if (user.role == UserRole.admin ||
-        user.role == UserRole.engineer) {
-      return true;
-    }
-
-    return user.role == UserRole.technician &&
-        ticket.technicianId == user.id;
-  }
+  // =====================================
+  // PERMISSIONS
+  // =====================================
 
   bool get canAssign {
     final user = me;
@@ -77,6 +71,48 @@ class _TicketDetailsScreenState
 
     return user.role == UserRole.admin ||
         user.role == UserRole.engineer;
+  }
+
+  // Manage main ticket status and notes.
+  bool get canHandle {
+    final user = me;
+
+    if (user == null || !user.isActive) {
+      return false;
+    }
+
+    if (canAssign) {
+      return true;
+    }
+
+    return user.role == UserRole.technician &&
+        ticket.technicianId == user.id;
+  }
+
+  // Technician with a task can access the ticket,
+  // but cannot manage its main status.
+  bool get hasTaskAccess {
+    final user = me;
+
+    if (user == null || !user.isActive) {
+      return false;
+    }
+
+    return user.role == UserRole.technician &&
+        ticket.hasTaskAssignedTo(user.id);
+  }
+
+  bool get canViewTicket {
+    final user = me;
+
+    if (user == null || !user.isActive) {
+      return false;
+    }
+
+    return canAssign ||
+        canHandle ||
+        hasTaskAccess ||
+        ticket.requesterId == user.id;
   }
 
   bool get canCreateTask => canHandle;
@@ -95,9 +131,16 @@ class _TicketDetailsScreenState
     }
 
     return user.role == UserRole.technician &&
-        ticket.technicianId == user.id &&
-        task.assignedToId == user.id;
+        task.assignedToId == user.id &&
+        (
+          ticket.technicianId == user.id ||
+          hasTaskAccess
+        );
   }
+
+  // =====================================
+  // ASSIGNABLE USERS
+  // =====================================
 
   List<AppUser> get assignableUsers {
     final users = widget.auth.users.where((user) {
@@ -119,6 +162,10 @@ class _TicketDetailsScreenState
 
     return users;
   }
+
+  // =====================================
+  // LIFECYCLE
+  // =====================================
 
   @override
   void initState() {
@@ -179,9 +226,7 @@ class _TicketDetailsScreenState
   }
 
   String _formatDate(DateTime? date) {
-    if (date == null) {
-      return '-';
-    }
+    if (date == null) return '-';
 
     final local = date.toLocal();
 
@@ -193,7 +238,7 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Ticket Notes
+  // TICKET NOTES
   // =====================================
 
   Future<void> _addNote() async {
@@ -237,13 +282,15 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Ticket Status
+  // UPDATE TICKET STATUS
   // =====================================
 
   Future<void> _updateStatus(
     TicketStatus status,
   ) async {
     if (_savingStatus || !canHandle) return;
+
+    if (ticket.status == status) return;
 
     setState(() {
       _savingStatus = true;
@@ -273,7 +320,7 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Assign Technician
+  // ASSIGN TECHNICIAN
   // =====================================
 
   Future<void> _assignTechnician(
@@ -331,13 +378,15 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Create Task
+  // CREATE TASK
   // =====================================
 
   Future<void> _createTask() async {
-    if (!canCreateTask) return;
+    if (!canCreateTask || _creatingTask) return;
 
-    final titleController = TextEditingController();
+    final titleController =
+        TextEditingController();
+
     final descriptionController =
         TextEditingController();
 
@@ -517,19 +566,19 @@ class _TicketDetailsScreenState
                                   user.id == assignedId,
                             );
 
-                            if (selected.isEmpty) {
-                              if (isManager) {
-                                _message(
-                                  'المسؤول غير متاح',
-                                  error: true,
-                                );
-                                return;
-                              }
+                            if (isManager &&
+                                selected.isEmpty) {
+                              _message(
+                                'المسؤول غير متاح',
+                                error: true,
+                              );
+                              return;
+                            }
 
-                              if (assignedId !=
-                                  currentUser.id) {
-                                return;
-                              }
+                            if (!isManager &&
+                                assignedId !=
+                                    currentUser.id) {
+                              return;
                             }
 
                             final assignedName =
@@ -594,24 +643,18 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Update Task Status
+  // UPDATE TASK STATUS
   // =====================================
 
   Future<void> _updateTaskStatus(
     TicketTask task,
     TaskStatus status,
   ) async {
-    if (!canUpdateTask(task)) {
-      return;
-    }
+    if (!canUpdateTask(task)) return;
 
-    if (_updatingTaskId != null) {
-      return;
-    }
+    if (_updatingTaskId != null) return;
 
-    if (task.status == status) {
-      return;
-    }
+    if (task.status == status) return;
 
     setState(() {
       _updatingTaskId = task.id;
@@ -625,9 +668,7 @@ class _TicketDetailsScreenState
 
       if (!mounted) return;
 
-      _message(
-        'تم تحديث حالة المهمة',
-      );
+      _message('تم تحديث حالة المهمة');
     } catch (error) {
       _message(
         'تعذر تحديث المهمة: $error',
@@ -643,7 +684,7 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Delete Task
+  // DELETE TASK
   // =====================================
 
   Future<void> _deleteTask(
@@ -687,9 +728,7 @@ class _TicketDetailsScreenState
       },
     );
 
-    if (confirmed != true || !mounted) {
-      return;
-    }
+    if (confirmed != true || !mounted) return;
 
     setState(() {
       _deletingTaskId = task.id;
@@ -716,7 +755,7 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Task UI
+  // TASK UI
   // =====================================
 
   Color _taskColor(TaskStatus status) {
@@ -786,7 +825,6 @@ class _TicketDetailsScreenState
 
             if (task.description.isNotEmpty) ...[
               const SizedBox(height: 8),
-
               Text(task.description),
             ],
 
@@ -847,15 +885,12 @@ class _TicketDetailsScreenState
                 key: ValueKey(
                   'task-${task.id}-${task.status.name}',
                 ),
-
                 initialValue: task.status,
                 isExpanded: true,
-
                 decoration: const InputDecoration(
                   labelText: 'حالة المهمة',
                   border: OutlineInputBorder(),
                 ),
-
                 items: TaskStatus.values.map((status) {
                   return DropdownMenuItem<TaskStatus>(
                     value: status,
@@ -864,7 +899,6 @@ class _TicketDetailsScreenState
                     ),
                   );
                 }).toList(),
-
                 onChanged: busy
                     ? null
                     : (value) {
@@ -901,6 +935,10 @@ class _TicketDetailsScreenState
     );
   }
 
+  // =====================================
+  // TASKS SECTION
+  // =====================================
+
   Widget _tasksSection() {
     final tasks = _taskStore.tasks;
 
@@ -913,7 +951,6 @@ class _TicketDetailsScreenState
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Divider(),
-
         const SizedBox(height: 12),
 
         Row(
@@ -1008,7 +1045,7 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Delete Ticket
+  // DELETE TICKET
   // =====================================
 
   Future<void> _deleteTicket() async {
@@ -1051,9 +1088,7 @@ class _TicketDetailsScreenState
       },
     );
 
-    if (confirmed != true || !mounted) {
-      return;
-    }
+    if (confirmed != true || !mounted) return;
 
     setState(() {
       _deleting = true;
@@ -1080,7 +1115,7 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Ticket Details Row
+  // DETAIL ROW
   // =====================================
 
   Widget _row(
@@ -1098,11 +1133,7 @@ class _TicketDetailsScreenState
             CrossAxisAlignment.start,
 
         children: [
-          Icon(
-            icon,
-            size: 20,
-          ),
-
+          Icon(icon, size: 20),
           const SizedBox(width: 9),
 
           SizedBox(
@@ -1124,12 +1155,91 @@ class _TicketDetailsScreenState
   }
 
   // =====================================
-  // Main Screen
+  // SLA PAUSE BANNER
+  // =====================================
+
+  Widget _slaPauseBanner(Ticket currentTicket) {
+    final isUser =
+        currentTicket.status == TicketStatus.pendingUser;
+
+    final color =
+        isUser ? Colors.orange : Colors.purple;
+
+    return Card(
+      color: color.withValues(alpha: 0.12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(
+              Icons.pause_circle_outline,
+              color: color,
+              size: 30,
+            ),
+
+            const SizedBox(width: 12),
+
+            Expanded(
+              child: Column(
+                crossAxisAlignment:
+                    CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isUser
+                        ? 'في الانتظار مع المستخدم'
+                        : 'في الانتظار مع المورّد',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: color,
+                    ),
+                  ),
+
+                  const SizedBox(height: 5),
+
+                  const Text(
+                    'عدادا SLA متوقفان مؤقتًا. '
+                    'سيُستأنف احتساب الوقت '
+                    'عند تغيير حالة التذكرة.',
+                  ),
+
+                  if (currentTicket.slaPausedAt != null)
+                    Padding(
+                      padding:
+                          const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'بدأ الانتظار: '
+                        '${_formatDate(currentTicket.slaPausedAt)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // =====================================
+  // MAIN SCREEN
   // =====================================
 
   @override
   Widget build(BuildContext context) {
     final currentTicket = ticket;
+
+    if (!canViewTicket) {
+      return const Scaffold(
+        body: Center(
+          child: Text(
+            'ليس لديك صلاحية عرض هذه التذكرة',
+          ),
+        ),
+      );
+    }
 
     final users = assignableUsers;
 
@@ -1164,10 +1274,16 @@ class _TicketDetailsScreenState
 
           const SizedBox(height: 16),
 
+          // SLA pause indicator
+          if (currentTicket.isSlaPaused) ...[
+            _slaPauseBanner(currentTicket),
+            const SizedBox(height: 12),
+          ],
+
+          // Ticket information
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-
               child: Column(
                 children: [
                   _row(
@@ -1224,8 +1340,7 @@ class _TicketDetailsScreenState
 
           const SizedBox(height: 16),
 
-          // Technician assignment
-
+          // Main technician assignment
           if (canAssign) ...[
             Text(
               'تعيين الفني المسؤول',
@@ -1258,9 +1373,7 @@ class _TicketDetailsScreenState
               const Padding(
                 padding: EdgeInsets.all(12),
                 child: Text(
-                  'لا يوجد فنيون نشطون متاحون. '
-                  'تأكد من إضافة المستخدمين '
-                  'وتحديد صلاحياتهم.',
+                  'لا يوجد فنيون نشطون متاحون.',
                 ),
               )
             else
@@ -1269,10 +1382,8 @@ class _TicketDetailsScreenState
                   'technician-${currentTicket.id}-'
                   '${currentTicket.technicianId}',
                 ),
-
                 initialValue: selectedTechnicianId,
                 isExpanded: true,
-
                 decoration: const InputDecoration(
                   labelText:
                       'تعيين أو إعادة تعيين الفني',
@@ -1281,11 +1392,9 @@ class _TicketDetailsScreenState
                   ),
                   border: OutlineInputBorder(),
                 ),
-
                 hint: const Text(
                   'اختر الفني أو المهندس أو المدير',
                 ),
-
                 items: users.map((user) {
                   return DropdownMenuItem<String>(
                     value: user.id,
@@ -1296,22 +1405,16 @@ class _TicketDetailsScreenState
                     ),
                   );
                 }).toList(),
-
                 onChanged: _savingTechnician
                     ? null
                     : (value) {
-                        if (value == null) {
-                          return;
-                        }
+                        if (value == null) return;
 
                         final matches = users.where(
-                          (user) =>
-                              user.id == value,
+                          (user) => user.id == value,
                         );
 
-                        if (matches.isEmpty) {
-                          return;
-                        }
+                        if (matches.isEmpty) return;
 
                         _assignTechnician(
                           matches.first,
@@ -1329,7 +1432,6 @@ class _TicketDetailsScreenState
           ],
 
           // Problem description
-
           Text(
             'وصف المشكلة',
             style: Theme.of(context)
@@ -1342,29 +1444,24 @@ class _TicketDetailsScreenState
 
           const SizedBox(height: 8),
 
-          Text(
-            currentTicket.description,
-          ),
+          Text(currentTicket.description),
 
           const SizedBox(height: 20),
 
-          // Ticket status
-
+          // Main ticket status
           if (canHandle) ...[
             DropdownButtonFormField<TicketStatus>(
               key: ValueKey(
                 'status-${currentTicket.id}-'
                 '${currentTicket.status.name}',
               ),
-
               initialValue: currentTicket.status,
-
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'تحديث الحالة',
                 prefixIcon: Icon(Icons.sync),
                 border: OutlineInputBorder(),
               ),
-
               items: TicketStatus.values.map(
                 (status) {
                   return DropdownMenuItem<TicketStatus>(
@@ -1375,7 +1472,6 @@ class _TicketDetailsScreenState
                   );
                 },
               ).toList(),
-
               onChanged: _savingStatus
                   ? null
                   : (value) {
@@ -1391,16 +1487,31 @@ class _TicketDetailsScreenState
             const SizedBox(height: 20),
           ],
 
-          // =====================================
-          // Tasks Section
-          // =====================================
+          // Task-only access notice
+          if (hasTaskAccess && !canHandle)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'هذه التذكرة متاحة لك بسبب '
+                        'وجود مهمة مسندة إليك. '
+                        'يمكنك تحديث مهامك فقط.',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
 
+          // Tasks
           _tasksSection(),
 
-          // =====================================
-          // Ticket Notes
-          // =====================================
-
+          // Notes
           Text(
             canHandle
                 ? 'ملاحظات الفني'
@@ -1416,16 +1527,13 @@ class _TicketDetailsScreenState
           const SizedBox(height: 8),
 
           if (currentTicket.notes.isEmpty)
-            const Text(
-              'لا توجد ملاحظات بعد.',
-            ),
+            const Text('لا توجد ملاحظات بعد.'),
 
           ...currentTicket.notes.map(
             (note) => Card(
               color: Theme.of(context)
                   .colorScheme
                   .surfaceContainerHighest,
-
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Text(note),
@@ -1439,7 +1547,6 @@ class _TicketDetailsScreenState
             Row(
               crossAxisAlignment:
                   CrossAxisAlignment.end,
-
               children: [
                 Expanded(
                   child: TextField(
@@ -1447,7 +1554,6 @@ class _TicketDetailsScreenState
                     enabled: !_savingNote,
                     minLines: 1,
                     maxLines: 4,
-
                     decoration:
                         const InputDecoration(
                       hintText: 'أضف ملاحظة...',
@@ -1461,7 +1567,6 @@ class _TicketDetailsScreenState
                 IconButton.filled(
                   onPressed:
                       _savingNote ? null : _addNote,
-
                   icon: _savingNote
                       ? const SizedBox(
                           width: 20,
@@ -1480,18 +1585,15 @@ class _TicketDetailsScreenState
 
           const SizedBox(height: 24),
 
-          // Delete ticket for Admin
-
+          // Delete ticket
           if (me?.role == UserRole.admin &&
               me?.isActive == true)
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.red,
               ),
-
               onPressed:
                   _deleting ? null : _deleteTicket,
-
               icon: _deleting
                   ? const SizedBox(
                       width: 18,
@@ -1504,7 +1606,6 @@ class _TicketDetailsScreenState
                   : const Icon(
                       Icons.delete_outline,
                     ),
-
               label: Text(
                 _deleting
                     ? 'جارٍ الحذف...'
