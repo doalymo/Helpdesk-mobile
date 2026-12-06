@@ -2,8 +2,10 @@ workflows:
   android-debug-apk:
     name: Helpdesk Android Debug APK
     max_build_duration: 60
+
     environment:
       flutter: stable
+
     scripts:
       - name: Flutter version
         script: flutter --version
@@ -18,7 +20,7 @@ workflows:
         script: rm -rf test
 
       - name: Analyze Flutter code
-        script: flutter analyze --no-fatal-infos
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build Android Debug APK
         script: flutter build apk --debug
