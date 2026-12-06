@@ -3,6 +3,8 @@ import 'dart:convert';
 enum TicketStatus {
   open,
   inProgress,
+  pendingUser,
+  pendingVendor,
   resolved,
   closed,
 }
@@ -41,6 +43,13 @@ class Ticket {
     this.resolvedAt,
     this.responseDueAt,
     this.resolutionDueAt,
+
+    // SLA Pause
+    this.slaPausedAt,
+    this.slaTotalPausedMinutes = 0,
+
+    // Task access
+    this.taskAssigneeIds = const [],
   });
 
   final String id;
@@ -63,51 +72,88 @@ class Ticket {
 
   List<String> notes;
 
-  // Notification activity information
+  // Notification information
   String lastActionType;
   String lastActionById;
   String lastActionByName;
   String lastActionByRole;
 
-  // SLA information
+  // SLA timestamps
   DateTime? startedAt;
   DateTime? resolvedAt;
   DateTime? responseDueAt;
   DateTime? resolutionDueAt;
 
-  // Technician assignment
-  bool isAssignedTo(String uid) =>
-      technicianId.isNotEmpty &&
-      technicianId == uid;
+  // SLA pause information
+  DateTime? slaPausedAt;
 
-  // Ticket requester
-  bool isRequestedBy(String uid) =>
-      requesterId.isNotEmpty &&
-      requesterId == uid;
+  // Total paused business minutes
+  int slaTotalPausedMinutes;
 
-  // SLA response overdue
+  // Users assigned to tasks
+  List<String> taskAssigneeIds;
+
+  // =====================================
+  // Assignment
+  // =====================================
+
+  bool isAssignedTo(String uid) {
+    return technicianId.isNotEmpty &&
+        technicianId == uid;
+  }
+
+  bool isRequestedBy(String uid) {
+    return requesterId.isNotEmpty &&
+        requesterId == uid;
+  }
+
+  bool hasTaskAssignedTo(String uid) {
+    return taskAssigneeIds.contains(uid);
+  }
+
+  // =====================================
+  // SLA Pause
+  // =====================================
+
+  bool get isSlaPaused {
+    return status == TicketStatus.pendingUser ||
+        status == TicketStatus.pendingVendor;
+  }
+
+  // =====================================
+  // SLA Response Overdue
+  // =====================================
+
   bool get isResponseOverdue {
     if (responseDueAt == null) {
       return false;
     }
 
+    // A response already started late
+    // remains an SLA breach.
     if (startedAt != null) {
       return startedAt!.isAfter(responseDueAt!);
     }
 
-    if (status != TicketStatus.open) {
-      return false;
-    }
+    // While paused, compare against the
+    // time when the pause began.
+    final effectiveNow = isSlaPaused
+        ? (slaPausedAt ?? DateTime.now())
+        : DateTime.now();
 
-    return DateTime.now().isAfter(responseDueAt!);
+    return effectiveNow.isAfter(responseDueAt!);
   }
 
-  // SLA resolution overdue
+  // =====================================
+  // SLA Resolution Overdue
+  // =====================================
+
   bool get isResolutionOverdue {
     if (resolutionDueAt == null) {
       return false;
     }
 
+    // A late resolution remains visible.
     if (resolvedAt != null) {
       return resolvedAt!.isAfter(resolutionDueAt!);
     }
@@ -117,46 +163,73 @@ class Ticket {
       return false;
     }
 
-    return DateTime.now().isAfter(resolutionDueAt!);
+    final effectiveNow = isSlaPaused
+        ? (slaPausedAt ?? DateTime.now())
+        : DateTime.now();
+
+    return effectiveNow.isAfter(resolutionDueAt!);
   }
 
-  // Convert ticket to map
-  Map<String, dynamic> toMap() => {
-        'id': id,
-        'requesterId': requesterId,
-        'requesterName': requesterName,
-        'employeeId': employeeId,
-        'department': department,
-        'category': category,
-        'subject': subject,
-        'description': description,
-        'priority': priority.name,
-        'status': status.name,
-        'createdAt': createdAt.toIso8601String(),
-        'updatedAt': updatedAt.toIso8601String(),
-        'technician': technician,
-        'technicianId': technicianId,
-        'notes': notes,
+  // =====================================
+  // Convert to Map
+  // =====================================
 
-        // Notification information
-        'lastActionType': lastActionType,
-        'lastActionById': lastActionById,
-        'lastActionByName': lastActionByName,
-        'lastActionByRole': lastActionByRole,
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'requesterId': requesterId,
+      'requesterName': requesterName,
+      'employeeId': employeeId,
+      'department': department,
+      'category': category,
+      'subject': subject,
+      'description': description,
+      'priority': priority.name,
+      'status': status.name,
+      'createdAt': createdAt.toIso8601String(),
+      'updatedAt': updatedAt.toIso8601String(),
+      'technician': technician,
+      'technicianId': technicianId,
+      'notes': notes,
 
-        // SLA information
-        'startedAt': startedAt?.toIso8601String(),
-        'resolvedAt': resolvedAt?.toIso8601String(),
-        'responseDueAt':
-            responseDueAt?.toIso8601String(),
-        'resolutionDueAt':
-            resolutionDueAt?.toIso8601String(),
-      };
+      // Notifications
+      'lastActionType': lastActionType,
+      'lastActionById': lastActionById,
+      'lastActionByName': lastActionByName,
+      'lastActionByRole': lastActionByRole,
 
-  // Convert map to ticket
+      // SLA
+      'startedAt': startedAt?.toIso8601String(),
+      'resolvedAt': resolvedAt?.toIso8601String(),
+      'responseDueAt':
+          responseDueAt?.toIso8601String(),
+      'resolutionDueAt':
+          resolutionDueAt?.toIso8601String(),
+
+      // SLA Pause
+      'slaPausedAt':
+          slaPausedAt?.toIso8601String(),
+      'slaTotalPausedMinutes':
+          slaTotalPausedMinutes,
+
+      // Task access
+      'taskAssigneeIds': taskAssigneeIds,
+    };
+  }
+
+  // =====================================
+  // Convert from Map
+  // =====================================
+
   factory Ticket.fromMap(
     Map<String, dynamic> map,
   ) {
+    DateTime? readDate(dynamic value) {
+      return DateTime.tryParse(
+        value?.toString() ?? '',
+      );
+    }
+
     return Ticket(
       id: map['id']?.toString() ?? '',
 
@@ -182,23 +255,21 @@ class Ticket {
           map['description']?.toString() ?? '',
 
       priority: TicketPriority.values.firstWhere(
-        (e) => e.name == map['priority'],
+        (value) =>
+            value.name == map['priority'],
         orElse: () => TicketPriority.medium,
       ),
 
       status: TicketStatus.values.firstWhere(
-        (e) => e.name == map['status'],
+        (value) =>
+            value.name == map['status'],
         orElse: () => TicketStatus.open,
       ),
 
-      createdAt: DateTime.tryParse(
-            map['createdAt']?.toString() ?? '',
-          ) ??
+      createdAt: readDate(map['createdAt']) ??
           DateTime.now(),
 
-      updatedAt: DateTime.tryParse(
-            map['updatedAt']?.toString() ?? '',
-          ) ??
+      updatedAt: readDate(map['updatedAt']) ??
           DateTime.now(),
 
       technician:
@@ -211,7 +282,7 @@ class Ticket {
         map['notes'] ?? [],
       ),
 
-      // Notification information
+      // Notifications
       lastActionType:
           map['lastActionType']?.toString() ?? '',
 
@@ -224,34 +295,44 @@ class Ticket {
       lastActionByRole:
           map['lastActionByRole']?.toString() ?? '',
 
-      // SLA information
-      startedAt: DateTime.tryParse(
-        map['startedAt']?.toString() ?? '',
-      ),
+      // SLA
+      startedAt: readDate(map['startedAt']),
+      resolvedAt: readDate(map['resolvedAt']),
+      responseDueAt:
+          readDate(map['responseDueAt']),
+      resolutionDueAt:
+          readDate(map['resolutionDueAt']),
 
-      resolvedAt: DateTime.tryParse(
-        map['resolvedAt']?.toString() ?? '',
-      ),
+      // SLA Pause
+      slaPausedAt:
+          readDate(map['slaPausedAt']),
 
-      responseDueAt: DateTime.tryParse(
-        map['responseDueAt']?.toString() ?? '',
-      ),
+      slaTotalPausedMinutes:
+          (map['slaTotalPausedMinutes'] is num)
+              ? (map['slaTotalPausedMinutes'] as num)
+                  .toInt()
+              : 0,
 
-      resolutionDueAt: DateTime.tryParse(
-        map['resolutionDueAt']?.toString() ?? '',
+      // Task access
+      taskAssigneeIds: List<String>.from(
+        map['taskAssigneeIds'] ?? [],
       ),
     );
   }
 
   String toJson() => jsonEncode(toMap());
 
-  factory Ticket.fromJson(String source) =>
-      Ticket.fromMap(
-        jsonDecode(source) as Map<String, dynamic>,
-      );
+  factory Ticket.fromJson(String source) {
+    return Ticket.fromMap(
+      jsonDecode(source) as Map<String, dynamic>,
+    );
+  }
 }
 
-// Arabic ticket status
+// =====================================
+// Arabic Ticket Status
+// =====================================
+
 String statusArabic(TicketStatus value) {
   switch (value) {
     case TicketStatus.open:
@@ -259,6 +340,12 @@ String statusArabic(TicketStatus value) {
 
     case TicketStatus.inProgress:
       return 'قيد المعالجة';
+
+    case TicketStatus.pendingUser:
+      return 'في الانتظار مع المستخدم';
+
+    case TicketStatus.pendingVendor:
+      return 'في الانتظار مع المورّد';
 
     case TicketStatus.resolved:
       return 'تم الحل';
@@ -268,7 +355,10 @@ String statusArabic(TicketStatus value) {
   }
 }
 
-// Arabic ticket priority
+// =====================================
+// Arabic Ticket Priority
+// =====================================
+
 String priorityArabic(TicketPriority value) {
   switch (value) {
     case TicketPriority.low:
