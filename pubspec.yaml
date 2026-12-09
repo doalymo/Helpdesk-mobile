@@ -12,20 +12,25 @@ dependencies:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
-
   shared_preferences: ^2.3.2
 
   # Notification Sound
   audioplayers: ^6.5.1
 
-  # Firebase Core
+  # Firebase
   firebase_core: ^4.7.0
-
-  # Firebase Authentication
   firebase_auth: ^6.4.0
-
-  # Cloud Firestore Database
   cloud_firestore: ^6.3.0
+
+  # Reports and Charts
+  fl_chart: ^0.70.2
+
+  # PDF Reports
+  pdf: ^3.11.3
+  printing: ^5.14.2
+
+  # Excel Reports
+  excel: ^4.0.6
 
 dev_dependencies:
   flutter_test:
@@ -36,6 +41,5 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 
-  # Notification Sound Asset
   assets:
     - assets/sounds/notification.mp3
