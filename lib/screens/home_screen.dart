@@ -16,6 +16,7 @@ import 'ticket_details_screen.dart';
 import 'user_management_screen.dart';
 import 'assets_screen.dart';
 import 'sla_management_screen.dart';
+import 'reports_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -52,7 +53,6 @@ class _HomeScreenState extends State<HomeScreen> {
     widget.store.addListener(_refresh);
     widget.auth.addListener(_onAuthChanged);
     widget.locale.addListener(_refresh);
-
     notifications.addListener(_refresh);
 
     _startNotifications();
@@ -93,7 +93,6 @@ class _HomeScreenState extends State<HomeScreen> {
     widget.store.removeListener(_refresh);
     widget.auth.removeListener(_onAuthChanged);
     widget.locale.removeListener(_refresh);
-
     notifications.removeListener(_refresh);
     notifications.dispose();
 
@@ -197,6 +196,39 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // =====================================
+  // REPORTS PERMISSIONS
+  // =====================================
+
+  bool get _canViewReports {
+    final user = widget.auth.currentUser;
+
+    return user != null &&
+        user.isActive &&
+        (user.role == UserRole.admin ||
+            user.role == UserRole.engineer);
+  }
+
+  // =====================================
+  // OPEN REPORTS
+  // =====================================
+
+  void _openReports() {
+    if (!_canViewReports) {
+      return;
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReportsScreen(
+          store: widget.store,
+          auth: widget.auth,
+        ),
+      ),
+    );
+  }
+
+  // =====================================
   // NOTIFICATION BUTTON
   // =====================================
 
@@ -241,17 +273,14 @@ class _HomeScreenState extends State<HomeScreen> {
       return true;
     }
 
-    // Technician sees:
-    // 1. Tickets requested by them.
-    // 2. Tickets directly assigned to them.
-    // 3. Tickets containing tasks assigned to them.
+    // Technician access.
     if (user.role == UserRole.technician) {
       return ticket.requesterId == user.id ||
           ticket.technicianId == user.id ||
           ticket.hasTaskAssignedTo(user.id);
     }
 
-    // Regular users see their own tickets only.
+    // Regular users see their own tickets.
     return ticket.requesterId == user.id;
   }
 
@@ -278,7 +307,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final isAdmin =
         user.role == UserRole.admin;
 
-    // Filter tickets by user permissions.
+    final canViewReports = _canViewReports;
+
+    // =================================
+    // ACCESSIBLE TICKETS
+    // =================================
+
     final accessible = widget.store.tickets
         .where(
           (ticket) => _canViewTicket(
@@ -290,27 +324,32 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final search = query.toLowerCase().trim();
 
-    // Apply status and search filters.
     final tickets = accessible.where(
       (ticket) {
         return (
-          filter == null ||
-          ticket.status == filter
-        ) &&
-        (
-          search.isEmpty ||
-          ticket.id.toLowerCase().contains(search) ||
-          ticket.subject
-              .toLowerCase()
-              .contains(search) ||
-          ticket.requesterName
-              .toLowerCase()
-              .contains(search)
-        );
+              filter == null ||
+              ticket.status == filter
+            ) &&
+            (
+              search.isEmpty ||
+              ticket.id
+                  .toLowerCase()
+                  .contains(search) ||
+              ticket.subject
+                  .toLowerCase()
+                  .contains(search) ||
+              ticket.requesterName
+                  .toLowerCase()
+                  .contains(search)
+            );
       },
     ).toList();
 
     return Scaffold(
+      // =================================
+      // APP BAR
+      // =================================
+
       appBar: AppBar(
         title: Column(
           crossAxisAlignment:
@@ -332,11 +371,31 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
 
         actions: [
+          // =============================
+          // NOTIFICATIONS
+          // =============================
+
           _notificationButton(),
 
-          // =================================
+          // =============================
+          // REPORTS
+          // Admin and Engineer only
+          // =============================
+
+          if (canViewReports)
+            IconButton(
+              tooltip: widget.locale.isArabic
+                  ? 'التقارير'
+                  : 'Reports',
+              onPressed: _openReports,
+              icon: const Icon(
+                Icons.bar_chart_outlined,
+              ),
+            ),
+
+          // =============================
           // ASSET MANAGEMENT
-          // =================================
+          // =============================
 
           IconButton(
             tooltip: l.t('assets'),
@@ -354,9 +413,9 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          // =================================
+          // =============================
           // USER MANAGEMENT
-          // =================================
+          // =============================
 
           if (user.canManageUsers)
             IconButton(
@@ -375,9 +434,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-          // =================================
+          // =============================
           // SLA MANAGEMENT
-          // =================================
+          // =============================
 
           if (isAdmin)
             IconButton(
@@ -388,9 +447,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-          // =================================
+          // =============================
           // MAIN MENU
-          // =================================
+          // =============================
 
           PopupMenuButton<String>(
             onSelected: (value) async {
@@ -404,10 +463,32 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               } else if (value == 'sla') {
                 _openSlaManagement();
+              } else if (value == 'reports') {
+                _openReports();
               }
             },
 
             itemBuilder: (_) => [
+              // Reports menu
+              if (canViewReports)
+                PopupMenuItem(
+                  value: 'reports',
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.bar_chart_outlined,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        widget.locale.isArabic
+                            ? 'التقارير'
+                            : 'Reports',
+                      ),
+                    ],
+                  ),
+                ),
+
+              // SLA menu
               if (isAdmin)
                 const PopupMenuItem(
                   value: 'sla',
@@ -446,17 +527,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
       body: RefreshIndicator(
         onRefresh: _refreshTickets,
-
         child: ListView(
           physics:
               const AlwaysScrollableScrollPhysics(),
-
           padding: const EdgeInsets.all(16),
 
           children: [
-            // =================================
+            // =============================
             // TICKET STATISTICS
-            // =================================
+            // =============================
 
             GridView.count(
               crossAxisCount: 2,
@@ -479,7 +558,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       .length,
                   Colors.orange,
                   () => setState(
-                    () => filter = TicketStatus.open,
+                    () => filter =
+                        TicketStatus.open,
                   ),
                 ),
 
@@ -528,13 +608,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 16),
 
-            // =================================
+            // =============================
             // PENDING STATUS SUMMARY
-            // =================================
+            // =============================
 
             Wrap(
               spacing: 8,
               runSpacing: 8,
+
               children: [
                 ActionChip(
                   avatar: const Icon(
@@ -584,9 +665,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 16),
 
-            // =================================
+            // =============================
             // SEARCH
-            // =================================
+            // =============================
 
             TextField(
               onChanged: (value) {
@@ -596,15 +677,17 @@ class _HomeScreenState extends State<HomeScreen> {
               },
               decoration: InputDecoration(
                 hintText: l.t('searchTickets'),
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const Icon(
+                  Icons.search,
+                ),
               ),
             ),
 
             const SizedBox(height: 14),
 
-            // =================================
+            // =============================
             // TICKET LIST HEADER
-            // =================================
+            // =============================
 
             Row(
               children: [
@@ -612,12 +695,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   filter == null
                       ? 'التذاكر'
                       : statusArabic(filter!),
-
                   style: Theme.of(context)
                       .textTheme
                       .titleMedium
                       ?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight:
+                            FontWeight.bold,
                       ),
                 ),
 
@@ -637,9 +720,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
 
-            // =================================
+            // =============================
             // SYNC STATUS
-            // =================================
+            // =============================
 
             if (widget.store.isSyncing)
               const LinearProgressIndicator(),
@@ -657,9 +740,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-            // =================================
+            // =============================
             // TICKETS
-            // =================================
+            // =============================
 
             if (tickets.isEmpty)
               Padding(
@@ -739,7 +822,6 @@ class _NotificationsScreen extends StatefulWidget {
 
 class _NotificationsScreenState
     extends State<_NotificationsScreen> {
-
   @override
   void initState() {
     super.initState();
@@ -799,7 +881,6 @@ class _NotificationsScreenState
     return Scaffold(
       appBar: AppBar(
         title: const Text('الإشعارات'),
-
         actions: [
           TextButton(
             onPressed: items.isEmpty
@@ -829,11 +910,9 @@ class _NotificationsScreenState
                 ],
               ),
             )
-
           : ListView.separated(
               padding: const EdgeInsets.all(12),
               itemCount: items.length,
-
               separatorBuilder: (_, __) =>
                   const SizedBox(height: 6),
 
@@ -842,8 +921,9 @@ class _NotificationsScreenState
                     items[index];
 
                 final isRead =
-                    widget.notifications
-                        .isRead(notification.id);
+                    widget.notifications.isRead(
+                  notification.id,
+                );
 
                 return Card(
                   color: isRead
@@ -884,7 +964,6 @@ class _NotificationsScreenState
                           '${notification.createdAt.year} '
                           '${notification.createdAt.hour.toString().padLeft(2, '0')}:'
                           '${notification.createdAt.minute.toString().padLeft(2, '0')}',
-
                           style: const TextStyle(
                             fontSize: 11,
                           ),
@@ -899,7 +978,9 @@ class _NotificationsScreenState
                     ),
 
                     onTap: () =>
-                        _openNotification(notification),
+                        _openNotification(
+                      notification,
+                    ),
                   ),
                 );
               },
@@ -940,7 +1021,6 @@ class _Stat extends StatelessWidget {
               Container(
                 width: 8,
                 height: 44,
-
                 decoration: BoxDecoration(
                   color: color,
                   borderRadius:
@@ -962,7 +1042,8 @@ class _Stat extends StatelessWidget {
                       '$value',
                       style: const TextStyle(
                         fontSize: 22,
-                        fontWeight: FontWeight.bold,
+                        fontWeight:
+                            FontWeight.bold,
                       ),
                     ),
 
@@ -972,7 +1053,8 @@ class _Stat extends StatelessWidget {
                         fontSize: 12,
                       ),
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      overflow:
+                          TextOverflow.ellipsis,
                     ),
                   ],
                 ),
