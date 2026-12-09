@@ -33,13 +33,20 @@ workflows:
 
 
   web-release:
-    name: Helpdesk Web Release
+    name: Helpdesk Web Preview
     max_build_duration: 60
 
     environment:
       flutter: stable
 
+      groups:
+        - firebase
+
+      vars:
+        FIREBASE_PROJECT_ID: helpdesk-mobile-9c14b
+
     scripts:
+
       - name: Check Flutter version
         script: |
           flutter --version
@@ -67,6 +74,39 @@ workflows:
         script: |
           test -f build/web/index.html
           echo "Helpdesk Web build completed successfully"
+
+      - name: Configure Firebase credentials
+        script: |
+          set -eu
+
+          test -n "${FIREBASE_SERVICE_ACCOUNT:-}"
+
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CM_BUILD_DIR/firebase_credentials.json"
+
+          export GOOGLE_APPLICATION_CREDENTIALS="$CM_BUILD_DIR/firebase_credentials.json"
+
+          node -e '
+          const fs = require("fs");
+          const credentials = JSON.parse(
+            fs.readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, "utf8")
+          );
+          if (credentials.project_id !== "helpdesk-mobile-9c14b") {
+            console.error("Firebase project mismatch");
+            process.exit(1);
+          }
+          console.log("Firebase project verified");
+          '
+
+      - name: Deploy Helpdesk Preview
+        script: |
+          set -eu
+
+          export GOOGLE_APPLICATION_CREDENTIALS="$CM_BUILD_DIR/firebase_credentials.json"
+
+          firebase hosting:channel:deploy helpdesk-preview \
+            --project helpdesk-mobile-9c14b \
+            --expires 7d \
+            --non-interactive
 
     artifacts:
       - build/web/**
